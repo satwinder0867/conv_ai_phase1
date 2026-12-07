@@ -1,0 +1,38 @@
+{
+  "_note": "STUB owned by Member 3. Member 1 only needs doctors/specialties/services to build the entity gazetteer. Replace/extend freely but keep these keys.",
+  "clinic": {
+    "name": "CityCare Clinic",
+    "hours": {
+      "monday": "09:00-17:00",
+      "tuesday": "09:00-17:00",
+      "wednesday": "09:00-17:00",
+      "thursday": "09:00-17:00",
+      "friday": "09:00-17:00",
+      "saturday": "09:00-13:00",
+      "sunday": null
+    }
+  },
+  "specialties": [
+    {"name": "Cardiology", "synonyms": ["cardiologist", "heart", "heart doctor"]},
+    {"name": "Dermatology", "synonyms": ["dermatologist", "skin", "skin doctor"]},
+    {"name": "Pediatrics", "synonyms": ["pediatrician", "paediatrics", "paediatrician", "child", "children", "kids"]},
+    {"name": "General Medicine", "synonyms": ["general physician", "gp", "family doctor", "general practitioner", "physician"]},
+    {"name": "Orthopedics", "synonyms": ["orthopedic", "orthopaedic", "orthopaedics", "ortho", "bone", "joint"]},
+    {"name": "ENT", "synonyms": ["ent specialist", "ear nose throat", "ear nose and throat"]}
+  ],
+  "doctors": [
+    {"id": "d1", "name": "Dr. Anita Rao", "specialty": "Cardiology", "days": ["monday", "wednesday", "friday"]},
+    {"id": "d2", "name": "Dr. Vikram Mehta", "specialty": "Dermatology", "days": ["tuesday", "thursday", "saturday"]},
+    {"id": "d3", "name": "Dr. Sana Iqbal", "specialty": "Pediatrics", "days": ["monday", "tuesday", "thursday"]},
+    {"id": "d4", "name": "Dr. John Dsouza", "specialty": "General Medicine", "days": ["monday", "tuesday", "wednesday", "thursday", "friday"]},
+    {"id": "d5", "name": "Dr. Priya Nair", "specialty": "Orthopedics", "days": ["wednesday", "friday", "saturday"]},
+    {"id": "d6", "name": "Dr. Arjun Kapoor", "specialty": "ENT", "days": ["tuesday", "thursday"]}
+  ],
+  "services": [
+    {"name": "General Consultation", "synonyms": ["consultation", "checkup", "check-up", "check up"]},
+    {"name": "ECG", "synonyms": ["ecg", "ekg", "electrocardiogram"]},
+    {"name": "Vaccination", "synonyms": ["vaccine", "vaccination", "immunization", "immunisation", "shot"]},
+    {"name": "X-Ray", "synonyms": ["x-ray", "xray", "x ray"]},
+    {"name": "Blood Test", "synonyms": ["blood test", "blood work", "lab test"]}
+  ]
+}
