@@ -1,0 +1,7 @@
+# Pin exact versions in the Prayogshala environment once confirmed (guide: record library versions).
+# Versions below are the ones the code was developed and tested with locally.
+pydantic==2.14.4
+openai==3.65.0          # used for Gemini, Groq and OpenRouter (OpenAI-compatible endpoints)
+python-dotenv==1.2.4
+pytest==9.2.0
+# anthropic==2.17.0     # only needed if LLM_PROVIDER=anthropic
