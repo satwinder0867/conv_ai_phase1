@@ -1,30 +1,22 @@
-"""Talk to the full assistant in the terminal (NLU -> dialogue manager -> renderer).
-
-    python scripts/chat.py                       # hybrid NLU (uses the LLM if .env has a key)
-    python scripts/chat.py --mode rules          # fully offline
-    python scripts/chat.py --debug               # show intent, action, state after each turn
-    python scripts/chat.py --db sessions.db      # persist the conversation in SQLite
-    python scripts/chat.py --today 2026-12-07    # fix "today" for a reproducible demo
-
-Commands while chatting: /state (show dialogue state), /reset, /quit
-"""
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from clinic_assistant.config import load_settings  # noqa: E402
-from clinic_assistant.dialogue import DialogueManager  # noqa: E402
-from clinic_assistant.dialogue.memory import InMemoryStore, SQLiteStore  # noqa: E402
-from clinic_assistant.nlu.hybrid import NLUEngine  # noqa: E402
+from clinic_assistant.config import load_settings
+from clinic_assistant.dialogue import DialogueManager
+from clinic_assistant.dialogue.memory import InMemoryStore, SQLiteStore
+from clinic_assistant.llm.render import Responder
+from clinic_assistant.nlu.hybrid import NLUEngine
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap = argparse.ArgumentParser(description="Chat with the CityCare clinic assistant.")
     ap.add_argument("--mode", choices=["hybrid", "rules", "llm"], default="hybrid")
     ap.add_argument("--session", default="cli")
     ap.add_argument("--db", help="SQLite file for conversation memory (default: in memory)")
@@ -33,10 +25,16 @@ def main() -> None:
     args = ap.parse_args()
 
     settings = load_settings()
-    nlu = NLUEngine(settings, client=None, mode="rules") if args.mode == "rules" \
-        else NLUEngine(settings, mode=args.mode)
+    if args.mode == "rules":
+        settings = replace(settings, llm_enabled=False)
+        nlu = NLUEngine(settings, mode="rules")
+        responder = Responder(settings)
+    else:
+        nlu = NLUEngine(settings, mode=args.mode)
+        responder = Responder(settings)
     store = SQLiteStore(args.db) if args.db else InMemoryStore()
-    dm = DialogueManager(nlu=nlu, settings=settings, store=store, today=args.today)
+    dm = DialogueManager(nlu=nlu, responder=responder, settings=settings, store=store,
+                         today=args.today)
 
     llm = "on" if settings.llm_available and args.mode != "rules" else "off"
     print(f"CityCare assistant  (NLU mode: {args.mode}, LLM: {llm}, session: {args.session})")
