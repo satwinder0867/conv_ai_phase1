@@ -91,6 +91,12 @@ def _patient_text(f: dict) -> str:
     return f", for {f['patient_name']}{phone}"
 
 
+def _booking_text(b: dict) -> str:
+    """'Dr. Anita Rao on Friday, 11 December 2026 at 9:30 AM (ref CC-1001)'."""
+    ref = f" (ref {b['booking_id']})" if b.get("booking_id") else ""
+    return _slot_text(b) + ref
+
+
 def render_template(action: Action, facts: dict, settings: Settings) -> str:
     f = facts or {}
 
@@ -158,6 +164,31 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
                          o.get("doctor") != (f.get("have") or {}).get("doctor") else "")
                          for o in f.get("options") or [])
         return f"Free{label} slots for {have}: {opts}. Which would you prefer?"
+
+    if action == Action.CONFIRM_CANCEL:
+        return f"Cancel your appointment: {_booking_text(f.get('booking') or {})}? (yes/no)"
+
+    if action == Action.BOOKING_CANCELLED:
+        return f"Your appointment is cancelled: {_booking_text(f.get('booking') or {})}."
+
+    if action == Action.CANCEL_ABORTED:
+        if not f.get("booking"):
+            return "Okay, nothing was cancelled."
+        return f"Okay, your appointment is still booked: {_booking_text(f['booking'])}."
+
+    if action == Action.CHOOSE_BOOKING:
+        opts = "; ".join(f"{i}) {_booking_text(b)}"
+                         for i, b in enumerate(f.get("bookings") or [], start=1))
+        return f"You have more than one appointment: {opts}. Which one should I cancel?"
+
+    if action == Action.NO_BOOKING:
+        return ("I couldn't find a matching appointment booked in this conversation. "
+                "You can give the booking reference, like CC-1001.")
+
+    if action == Action.FLOW_ABANDONED:
+        if f.get("rescheduling"):
+            return "Okay, I've stopped. Your existing appointment is unchanged."
+        return "Okay, I've stopped. Nothing was booked. Is there anything else I can help with?"
 
     if action == Action.ASK_WHAT_TO_CHANGE:
         cur = _slot_text(f.get("current") or {})
