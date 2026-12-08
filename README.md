@@ -1,45 +1,245 @@
-# Clinic Appointment Information Assistant (Conversational AI, Assignment 1)
+# CityCare Clinic Appointment Assistant
 
-Task-oriented assistant for a mock clinic: answers directory/hours questions and books
-simulated appointments. **This repo currently contains Member 1's module** (NLP + LLM
-integration) and **Member 2's module** (dialogue management: state, memory, slot filling,
-corrections), with a stub backend until Member 3's lands. Modules plug in through `docs/interfaces.md`.
+A task-oriented conversational AI for a mock clinic. It answers questions about doctors,
+services and opening hours, and books appointments over several turns: it remembers what the
+user said earlier, asks for anything missing, accepts corrections, and checks availability
+before confirming.
 
-## Setup (Windows PowerShell shown; Linux/Prayogshala: `source .venv/bin/activate`)
+Built for BITS Pilani WILP, Conversational AI (S1-26_AIMLCZG521), Assignment 1, Phase I.
+All data is synthetic.
+
+## Contents
+- [What it does](#what-it-does)
+- [Example conversation](#example-conversation)
+- [Architecture](#architecture)
+- [Setup](#setup)
+- [Run](#run)
+- [Tests and evaluation](#tests-and-evaluation)
+- [Project layout](#project-layout)
+- [Configuration](#configuration)
+- [Privacy](#privacy)
+- [Contributions](#contributions)
+- [Known limitations](#known-limitations)
+- [Documentation](#documentation)
+
+## What it does
+
+| Use case | Example message | What the assistant does |
+|---|---|---|
+| Directory questions | "Who is the dermatologist?" | Lists matching doctors and their working days |
+| Opening hours | "What are your hours on Saturday?" | States the hours, or that the clinic is closed |
+| Booking over several turns | "Book a cardiologist" → "Wednesday" → "3pm" | Asks for each missing detail, then the patient's name and mobile number, and reads the booking back |
+| Corrections | "Actually make it Friday" | Changes only the date, keeps everything else, and re-checks availability |
+| Unavailable slots | "Book Dr Rao on Friday at 10am" | Offers up to three free alternatives; "the second one" picks one |
+
+It also:
+- rejects past dates, unknown doctors, invalid names and invalid phone numbers without losing the rest of the message;
+- checks the doctor's working day as soon as a date is given;
+- understands "morning 10" as 10:00 AM, and answers "afternoon" with the free afternoon slots;
+- reschedules an existing booking when the user corrects it after booking;
+- redirects emergencies ("I have chest pain") to the emergency number at once;
+- declines medical advice and off-topic questions politely.
+
+## Example conversation
+
+Run offline with `python scripts/chat.py --mode rules --today 2026-12-07`:
+
+```
+you> book Dr Rao on Friday at 10am
+bot> Sorry, Dr. Anita Rao on Friday, 11 December 2026 at 10:00 AM isn't available. I can offer:
+     Dr. Anita Rao on Friday, 11 December 2026 at 9:30 AM; ... at 9:00 AM;
+     Dr. Anita Rao on Monday, 14 December 2026 at 10:00 AM. Which would you prefer?
+you> the first one
+bot> Got it, Dr. Anita Rao on Friday, 11 December 2026 at 9:30 AM. May I have the patient's full name?
+you> Priya Sharma
+bot> ... What is the best contact number? (10-digit mobile)
+you> 98765 43210
+bot> Please confirm: Dr. Anita Rao on Friday, 11 December 2026 at 9:30 AM, for Priya Sharma
+     (mobile ******3210). Shall I book it? (yes/no)
+you> yes
+bot> Your appointment is booked: ... Your booking reference is CC-1001.
+you> actually make it 11am
+bot> Updated. Now: Dr. Anita Rao on Friday, 11 December 2026 at 11:00 AM, for Priya Sharma
+     (mobile ******3210). Is that right?
+```
+
+## Architecture
+
+```
+ user text
+    │
+    ▼
+ NLU (nlu/)            rules first; LLM only for unclear messages; every parse validated
+    │  ParseResult: intent + this turn's slots + warnings
+    ▼
+ Dialogue manager      merges slots into the session state, applies corrections, validates,
+ (dialogue/)           decides the next action ──► backend: hours, directory, availability, booking
+    │  Decision: action + facts                       │
+    │                                                 └── session store: memory or SQLite
+    ▼
+ Renderer (llm/)       LLM rewords using only the facts; grounding check; template fallback
+    │
+    ▼
+ reply text
+```
+
+| Stage | How it works | Why |
+|---|---|---|
+| NLU | Regex and dictionary rules with confidence scores; the LLM is called only when rules are unsure; LLM output is validated against the clinic directory | Fast, free and testable for clear messages; still handles vague ones |
+| Dialogue manager | Deterministic Python state machine with five phases | Every decision is explainable and unit-tested; no model can skip a step |
+| Backend | `ClinicBackend` interface; a stub implements it from `data/clinic_directory.json` | The real backend can replace the stub without changing the dialogue code |
+| Renderer | LLM rephrasing checked for invented dates, times, doctors and references | Natural replies that cannot state anything the backend didn't supply |
+| Memory | Session state as JSON in memory or SQLite | Conversations survive a restart; each session is isolated |
+
+Module contracts are in [docs/interfaces.md](docs/interfaces.md).
+
+## Setup
+
+Python 3.10 or newer.
+
+**macOS / Linux / Prayogshala**
+```bash
+python -m venv .venv
+```
+```bash
+source .venv/bin/activate
+```
+```bash
+pip install -r requirements.txt
+```
+```bash
+cp .env.example .env
+```
+
+**Windows (PowerShell)**
 ```
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env      # then set LLM_PROVIDER and its API key in .env (never commit it)
+copy .env.example .env
 ```
-Python 3.10+ (developed on 3.15). With no key, or `LLM_ENABLED=false`, everything still runs in rules-only mode.
+
+Then open `.env` and set `LLM_PROVIDER` and that provider's API key. Never commit `.env`.
+With no key, or with `LLM_ENABLED=false`, everything still runs in rules-only mode.
+
+`.env` is hidden in most file browsers because its name starts with a dot: use `ls -a` to see it.
+
+**On BITS Prayogshala** (JupyterLab in a GPU container), open **Launcher → Terminal** and run:
+```bash
+git clone https://github.com/satwinder0867/conv_ai_phase1.git && cd conv_ai_phase1
+```
+Then follow the macOS / Linux steps above. The container is deleted when the lab is stopped,
+so recreate `.env` each session and download screenshots before stopping.
 
 ## Run
+
+Full assistant in the terminal:
+```bash
+python scripts/chat.py --debug
 ```
-python scripts/chat.py --debug           # full multi-turn assistant (NLU + dialogue + replies)
-python scripts/chat.py --mode rules --today 2026-12-07   # offline, reproducible demo
-python scripts/try_nlu.py                # interactive: parse a sentence, see intent/slots/routing
-python scripts/try_nlu.py --mode rules   # offline
-pytest -q                                # 140+ tests, no network needed
+Fully offline and reproducible (rules NLU, template replies, fixed date):
+```bash
+python scripts/chat.py --mode rules --today 2026-12-07 --debug
+```
+Keep conversations in SQLite:
+```bash
+python scripts/chat.py --db data/sessions.db
+```
+
+Commands inside the chat: `/state` shows what the assistant remembers (phone masked), `/reset`
+starts over, `/quit` exits. `--debug` prints the intent, action, phase, slots, decision notes
+and latency of each turn.
+
+NLU only (see how a single sentence is parsed):
+```bash
+python scripts/try_nlu.py
+```
+
+## Tests and evaluation
+
+Run all tests (no network needed, about half a second):
+```bash
+python -m pytest -q
+```
+
+| Test file | Covers |
+|---|---|
+| `tests/test_dialogue.py` | The five use cases end to end, corrections, rescheduling, alternatives, patient details, emergencies, invalid input, crashes, SQLite memory |
+| `tests/test_rules_and_validate.py`, `tests/test_preprocess_dates.py` | Rule-based intent and slot extraction, date and time parsing, validation |
+| `tests/test_hybrid_and_render.py` | Rules/LLM routing, LLM failure fallback, grounded rendering |
+| `tests/test_client_and_config.py` | LLM client and settings |
+
+NLU accuracy on the labelled test set, comparing modes (writes `results/*.json` with model IDs and library versions):
+```bash
 python scripts/eval_nlu.py --modes rules hybrid llm --repeats 3 --show-failures
 ```
 
-## Layout
+## Project layout
+
 ```
 clinic_assistant/
-  config.py          env-driven settings
-  schemas.py         shared data contracts (the interface)
-  nlu/               preprocess, dates, entities, rules, validate, llm_parser, hybrid
-  llm/               client, prompts, templates, grounding, render
-  dialogue/          state, policy, manager, memory (in-memory/SQLite), backend interface + stub
-data/                clinic_directory.json (Member 3), nlu_testset.jsonl (50 labeled utterances)
-scripts/             chat.py (full assistant), try_nlu.py (NLU demo), eval_nlu.py (metrics)
-tests/               pytest suite (uses a fake LLM client)
-docs/                interfaces.md, member1_module_guide.md, member2_module_guide.md
+  config.py            settings from environment variables
+  schemas.py           shared data contracts between modules
+  nlu/                 preprocess, dates, entities, rules, validate, llm_parser, hybrid
+  llm/                 client, prompts, templates, grounding, render
+  dialogue/            state, policy, manager, memory, backend interface, backend stub
+data/
+  clinic_directory.json   synthetic doctors, specialties, services, hours
+  nlu_testset.jsonl       50 labelled utterances
+scripts/
+  chat.py              full assistant in the terminal
+  try_nlu.py           NLU demo
+  eval_nlu.py          NLU evaluation
+tests/                 pytest suite
+docs/                  module guides, interfaces, contributions, screenshots
 ```
 
-## Reproducibility
-Model IDs, temperature, thresholds come from `.env`; the evaluation script writes them, the
-library versions and the reference date into `results/*.json` beside the metrics.
+## Configuration
 
-See `docs/member1_module_guide.md` and `docs/member2_module_guide.md` for file-by-file walkthroughs.
+All settings come from `.env` (see `.env.example`):
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `LLM_PROVIDER` | `gemini`, `groq`, `openrouter` or `anthropic` | `gemini` |
+| `GEMINI_API_KEY` (or the chosen provider's key) | API key | none |
+| `LLM_ENABLED` | `false` turns off every LLM call | `true` |
+| `NLU_MODEL`, `RENDER_MODEL` | Exact model IDs (record them in the report) | provider default |
+| `LLM_TEMPERATURE` | Sampling temperature | `0` |
+| `RULE_CONFIDENCE_THRESHOLD` | Rules answer alone above this confidence | `0.85` |
+| `DIRECTORY_PATH` | Clinic directory file | `data/clinic_directory.json` |
+| `EMERGENCY_NUMBER` | Number given in emergency replies | `112` |
+
+## Privacy
+
+- All doctors, schedules and test patients are synthetic. Use made-up names and numbers in transcripts, screenshots and the video.
+- The patient's phone number is masked (`******3210`) in every reply, trace, debug view and LLM prompt. The full number exists only in the session state and the booking record.
+- API keys live only in `.env`, which is git-ignored.
+
+## Contributions
+
+| Member | Module | Details |
+|---|---|---|
+| **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/member1_module_guide.md) |
+| **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/member2_module_guide.md) |
+| Member 3 | Backend: business logic, database, retrieval | In progress; a stub backend stands in |
+| Member 4 | UI, API integration and evaluation | In progress |
+
+Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
+
+## Known limitations
+
+- The backend is a stub: availability is synthetic and bookings are lost on restart.
+- There is no "cancel my booking" request yet; a correction after booking reschedules it.
+- Vague answers like "the later one" need the LLM; in rules-only mode the assistant asks the user to rephrase.
+- Only Indian mobile numbers are accepted, and patient names are not checked against any record.
+- No web UI yet; the assistant runs in the terminal.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/interfaces.md](docs/interfaces.md) | Contracts between the NLU, dialogue manager, renderer, backend and UI |
+| [docs/member1_module_guide.md](docs/member1_module_guide.md) | NLU and LLM integration, file by file |
+| [docs/member2_module_guide.md](docs/member2_module_guide.md) | Dialogue management, file by file |
+| [docs/contributions.md](docs/contributions.md) | Who built what, with commits |
+| [docs/screenshots/](docs/screenshots/) | Prayogshala runs |
