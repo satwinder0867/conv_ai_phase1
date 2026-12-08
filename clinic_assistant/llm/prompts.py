@@ -130,6 +130,7 @@ ACTION_GUIDANCE = {
     "offer_alternatives": "Say the requested slot is unavailable and offer the alternatives listed; ask which they prefer.",
     "slot_unavailable": "Say the requested slot is unavailable and ask if they want a different one.",
     "correction_applied": "Acknowledge the change, restate the updated details, and ask if that is right.",
+    "ask_what_to_change": "Say nothing has been booked yet, restate `current` if present, and ask what they want to change (doctor, date or time).",
     "invalid_input": "Explain the problem described in FACTS and ask the user to correct it.",
     "out_of_scope": "Say you can only help with clinic doctors, services, hours and appointments, and cannot give medical advice.",
     "clarify": "Say you did not understand and invite them to rephrase; mention what you can help with.",

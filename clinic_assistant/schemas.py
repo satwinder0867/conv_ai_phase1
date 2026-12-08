@@ -98,6 +98,7 @@ class Action(str, Enum):
     OFFER_ALTERNATIVES = "offer_alternatives"
     SLOT_UNAVAILABLE = "slot_unavailable"
     CORRECTION_APPLIED = "correction_applied"
+    ASK_WHAT_TO_CHANGE = "ask_what_to_change"   # user said "no" to a read-back (Member 2)
     INVALID_INPUT = "invalid_input"
     OUT_OF_SCOPE = "out_of_scope"
     EMERGENCY_REDIRECT = "emergency_redirect"

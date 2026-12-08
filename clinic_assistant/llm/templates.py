@@ -139,6 +139,14 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
     if action == Action.CORRECTION_APPLIED:
         return f"Updated. Now: {_slot_text(f.get('current') or {})}. Is that right?"
 
+    if action == Action.ASK_WHAT_TO_CHANGE:
+        cur = _slot_text(f.get("current") or {})
+        if f.get("rescheduling"):
+            head = "No problem, your existing booking is unchanged."
+        else:
+            head = f"No problem, nothing is booked yet ({cur})." if cur else "No problem."
+        return head + " What would you like to change: the doctor, the date or the time?"
+
     if action == Action.INVALID_INPUT:
         problem = str(f.get("problem", ""))
         detail = f.get("detail", "")
