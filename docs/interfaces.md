@@ -103,6 +103,11 @@ show(turn.reply)
 `latency_ms = {nlu, policy, render, total}` — log these for evaluation.
 `dm.reset(session_id)` clears a conversation; `dm.get_state(session_id)` shows it.
 
+Patient details: `ask_missing_slot` may ask for `patient_name` or `phone`. Facts for
+`confirm_booking`, `booking_confirmed` and `correction_applied` include `patient_name` and
+`phone`, where `phone` is always masked (`******3210`). `invalid_input` adds the problems
+`invalid_name` and `invalid_phone`.
+
 New actions added by Member 2:
 * `ask_what_to_change` — facts `current: {doctor,specialty,date,time}`, `rescheduling: bool` (user said "no" to a read-back).
 * `suggest_times` — facts `period`, `have: {doctor,specialty,date}`, `options: [{doctor,date,time}]` (user answered "morning"/"afternoon"/"anytime").
@@ -120,7 +125,7 @@ Implement `clinic_assistant/dialogue/backend.py::ClinicBackend` and pass it as
 | `directory(doctor=, specialty=, service=)` | `[{name, specialty, days}]` or `[{service}]`; `[]` = not found |
 | `hours(weekday)` | `"09:00-17:00"` or `None` (closed) |
 | `check(doctor, specialty, date, time)` | `Availability(available, doctor, specialty, reason, alternatives=[{doctor,date,time}])`; `doctor=None` means any doctor of `specialty` |
-| `book(doctor, date, time, session_id, service=)` | booking reference like `CC-1001`; raise `SlotTaken` if no longer free |
+| `book(doctor, date, time, session_id, service=, patient_name=, phone=)` | booking reference like `CC-1001`; raise `SlotTaken` if no longer free. `phone` is the full 10-digit number: store it, never log it |
 | `cancel(booking_id)` | `bool` |
 
 `reason` values: `already_booked`, `doctor_not_working`, `clinic_closed`, `outside_hours`, `no_doctor_for_specialty`.

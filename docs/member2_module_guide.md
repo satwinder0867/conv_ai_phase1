@@ -27,7 +27,7 @@ and never reads clinic data directly.
 
 ### Dialogue states (`Phase`)
 ```
-IDLE ──book──► COLLECTING ──all slots filled──► AWAITING_CONFIRMATION ──"yes"──► BOOKED
+IDLE ──book──► COLLECTING ──slot free + name + phone──► AWAITING_CONFIRMATION ──"yes"──► BOOKED
                   ▲   │                            │   ▲                            │
                   │   └──slot taken──► CHOOSING_ALTERNATIVE ──pick──┘               │
                   └──── "no" / invalid value ◄─────┘          correction ("make it 11am")
@@ -48,12 +48,14 @@ IDLE ──book──► COLLECTING ──all slots filled──► AWAITING_CON
 | Item | Explanation |
 |---|---|
 | `Phase` | The 5 states above. |
-| `BookingSlots` | The merged booking in progress: doctor, specialty, service, date, time. `missing()` returns the required slots still empty, in asking order: (doctor **or** specialty) → date → time. `public()` returns the dict shape the renderer expects. |
-| `Booking` | A confirmed booking (`status` becomes `cancelled` when it is rescheduled). |
+| `BookingSlots` | The merged booking in progress: doctor, specialty, service, date, time, `patient_name`, `phone`. `missing()` returns the appointment slots still empty, in asking order: (doctor **or** specialty) → date → time. `missing_patient()` returns the patient details still empty. `public()` returns the dict shape the renderer expects, with the phone masked. |
+| `Booking` | A confirmed booking, including the patient's name and full phone (`status` becomes `cancelled` when it is rescheduled). |
+| `mask_phone()` | `9876543210` → `******3210`. Used for every reply, trace and debug view. |
 | `DialogueState` | Phase, slots, `pending_slot` (what we last asked for), `auto_doctor`, `alternatives` offered, `reschedule_of`, `bookings`, `history` (last 20 turns), `last_intent`, `clarify_streak`. |
 | `pending_action()` | Maps the state to the NLU contract string: `awaiting_confirmation`, `awaiting_choice` or `awaiting_slot:<name>`. |
 | `to_context(today)` | Builds the read-only `ConversationContext` the NLU receives. This is how "Friday" gets read as the date of the booking in progress. |
-| `reset_flow()` | Forgets the booking in progress. History and past bookings are kept. |
+| `reset_flow()` | Forgets the booking in progress. History, past bookings and the patient's name and phone are kept, so a second booking doesn't ask for them again. |
+| `redacted()` | The state as a dict with phones masked; used by the chat CLI's `/state`. |
 
 `auto_doctor`: when the user asks for "a cardiologist", the backend picks a doctor. That doctor
 is not something the user asked for, so a later "make it Friday" can move to another doctor
@@ -66,6 +68,7 @@ of the same specialty.
 | Step | Rule |
 |---|---|
 | 1. Safety | `emergency` → `reset_flow()` and `EMERGENCY_REDIRECT`. Checked before anything else. |
+| 1b. Patient details | `_patient_details()`: when the name or phone is being asked for, or is stated explicitly ("my number is …", "my name is …") during a booking, store it and continue. Messages that carry a date/time, or a doctor instead of a name, go down the normal booking path. |
 | 2. Pick by position | While choosing an alternative, "the second one", "option 2" or "2" selects it (`_ordinal`). A plain "yes" works only when exactly one option was offered. |
 | 3a. Time-of-day answer | Asked for a time and got "morning" / "afternoon" / "anytime" → `_suggest_times()` lists up to 3 free slots in that window (`SUGGEST_TIMES`). If days were on offer, the first offered day is used. |
 | 3. Not understood | When the NLU gives up: if a booking is in progress and the text is a date or time, read it as that slot (`_recover_slot_answer`, expected-slot biasing). A bare hour counts too when we asked for a time: "morning 10" → 10:00, "4" → 16:00 (`_bare_hour`). During a read-back, the recovered value counts as a correction. Otherwise reply `CLARIFY` and keep the state. |
@@ -84,9 +87,20 @@ Booking path, `_task(state, parse, correction)`:
 First, as soon as a date is known, `_day_unavailable()` checks the clinic is open and the
 doctor (or any doctor of the specialty) works that weekday; if not, it offers the next 3
 working days (`OFFER_ALTERNATIVES` with date-only options) instead of asking for a time.
-Then: missing slot → `ASK_MISSING_SLOT`; else `backend.check()` → available → `CONFIRM_BOOKING`
-(or `CORRECTION_APPLIED` after a change); not available → `OFFER_ALTERNATIVES` (up to 3),
-or `SLOT_UNAVAILABLE` if there are none.
+Then: missing slot → `ASK_MISSING_SLOT`; else `backend.check()`. If the slot is free and the
+patient's name or phone is missing, ask for it (`ASK_MISSING_SLOT` with `patient_name` /
+`phone`); personal details are never asked for a slot that can't be booked. Otherwise
+`CONFIRM_BOOKING` (or `CORRECTION_APPLIED` after a change). Not available →
+`OFFER_ALTERNATIVES` (up to 3), or `SLOT_UNAVAILABLE` if there are none.
+
+### Patient name and phone
+| Rule | Detail |
+|---|---|
+| Name | Prefixes like "my name is", "I am", "this is" are stripped; 2–50 letters, spaces, `.`, `'` or `-`; title-cased. Rejected: digits, "Dr …", words like "book" or "tomorrow" → `INVALID_INPUT` `invalid_name`. |
+| Phone | Indian mobile: 10 digits starting 6–9; `+91`, a leading `0`, spaces and dashes are accepted. Anything else → `INVALID_INPUT` `invalid_phone`, and the question is asked again. |
+| Both at once | "Priya Sharma, 9876543210" fills both. |
+| Corrections | "actually my number is 91234 56789" at the read-back → `CORRECTION_APPLIED` with the masked new number. |
+| Privacy | Full numbers stay in the session state and the booking record only. Replies, `TurnResult`, the CLI and LLM prompts see `******3210`; the LLM is told never to reveal more digits. Use synthetic names and numbers in tests, transcripts and the video. |
 
 `_confirm`: books through the backend. If the slot was taken in the meantime (`SlotTaken`), it
 runs the check again and offers alternatives. When rescheduling, it cancels the old booking.
@@ -119,21 +133,27 @@ isolated, which means multiple users are supported.
 
 `ClinicBackend` is the contract Member 3 implements: `clinic_name`, `specialty_of`,
 `directory`, `hours`, `check → Availability(available, doctor, reason, alternatives)`,
-`book → id | SlotTaken`, `cancel`.
+`book(..., patient_name=, phone=) → id | SlotTaken`, `cancel`.
 `DirectoryBackend` is a **stub** so the conversation can run now. It uses 30-minute slots
 within opening hours, each doctor's working days, demo busy slots (`SEED_BUSY`: Dr. Rao on
-Fridays at 10:00 and 10:30), and in-memory bookings `CC-1001…`.
+Fridays at 10:00 and 10:30), and in-memory bookings `CC-1001…` with their patient details.
 
-## 6. Tests: `tests/test_dialogue.py` (34 tests)
+## 6. Tests: `tests/test_dialogue.py` (45 tests)
+Most tests start as a returning patient (a synthetic name and phone are on file), so they reach
+the read-back directly; the patient-detail tests start with no details.
 * Five use cases: directory question, opening hours, multi-turn slot filling into a booking, correction before confirmation, unavailable slot → alternatives → pick → book.
 * Behaviour: reschedule after booking, new booking after booking, "no" at the read-back, bare `10:30` recovered, a directory question in the middle of a booking, a specialty change, sessions isolated, SQLite memory surviving a restart.
 * Found in the Prayogshala run: the doctor's working day is checked before asking for a time, picking an offered day, bare-hour answers ("morning 10", "4"), time-of-day answers, and a time of day with no free slots.
+* Patient details: asked only after the slot is free, name and phone in one message, invalid phone numbers and names rejected, "Dr Nair" while the name is asked is treated as a doctor change, phone correction at the read-back, details kept for the next booking, phone masked in the redacted state.
 * Negative and edge cases: past date, unknown doctor, emergency in the middle of a booking, gibberish, out-of-scope question, closed day, "yes" with nothing pending, slot taken between check and book, backend crash.
 
 Run them with `pytest -q tests/test_dialogue.py`, or try the flow yourself with `python scripts/chat.py --mode rules --debug`.
 
 ## 7. Changes to the shared contract
 Added two actions, each with a template and LLM guidance. No existing action changed.
+`ASK_MISSING_SLOT` can now ask for `patient_name` and `phone`; `CONFIRM_BOOKING`,
+`BOOKING_CONFIRMED` and `CORRECTION_APPLIED` read back the patient's name and masked phone;
+`INVALID_INPUT` has two new problems, `invalid_name` and `invalid_phone`.
 * `ASK_WHAT_TO_CHANGE` (facts: `current`, `rescheduling`): the reply after the user says "no" to a read-back.
 * `SUGGEST_TIMES` (facts: `period`, `have`, `options: [{doctor, date, time}]`): free slots after "morning" / "afternoon" / "anytime".
 
@@ -141,4 +161,5 @@ Added two actions, each with a template and LLM guidance. No existing action cha
 * No explicit "cancel my booking" intent yet. A correction after booking reschedules, but a plain cancellation isn't supported (Phase II).
 * A vague slot answer the rules can't resolve ("the later one", "same time next week") still depends on the LLM path of the NLU. In rules-only mode the assistant asks the user to rephrase.
 * The backend is a stub: availability is synthetic and bookings disappear on restart until Member 3's backend is plugged in.
+* Only Indian mobile numbers are accepted, and names are not checked against any record (there is no patient database in Phase I).
 * `clarify_streak` is tracked but no hand-off happens after repeated failures yet.
