@@ -139,6 +139,15 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
     if action == Action.CORRECTION_APPLIED:
         return f"Updated. Now: {_slot_text(f.get('current') or {})}. Is that right?"
 
+    if action == Action.SUGGEST_TIMES:
+        have = _slot_text(f.get("have") or {})
+        period = f.get("period") or ""
+        label = "" if period == "anytime" else f" {period}"
+        opts = "; ".join(fmt_time(o["time"]) + (f" with {o['doctor']}" if o.get("doctor") and
+                         o.get("doctor") != (f.get("have") or {}).get("doctor") else "")
+                         for o in f.get("options") or [])
+        return f"Free{label} slots for {have}: {opts}. Which would you prefer?"
+
     if action == Action.ASK_WHAT_TO_CHANGE:
         cur = _slot_text(f.get("current") or {})
         if f.get("rescheduling"):
