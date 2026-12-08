@@ -1,0 +1,230 @@
+"""Member 2 - dialogue manager tests. Rules-only NLU, template renderer, stub backend:
+no network, deterministic. TODAY (from conftest) is Monday 2026-12-07.
+
+Stub calendar facts these tests rely on (see dialogue/backend_stub.py):
+* Dr. Anita Rao (Cardiology) works Mon/Wed/Fri; Fri 10:00 and 10:30 are always taken.
+* The clinic is closed on Sundays and open 09:00-13:00 on Saturdays.
+"""
+from __future__ import annotations
+
+import pytest
+
+from clinic_assistant.dialogue import DialogueManager
+from clinic_assistant.dialogue.backend import SlotTaken
+from clinic_assistant.dialogue.backend_stub import DirectoryBackend
+from clinic_assistant.dialogue.memory import SQLiteStore
+from clinic_assistant.dialogue.state import Phase
+from clinic_assistant.llm.render import Responder
+from clinic_assistant.nlu.hybrid import NLUEngine
+from clinic_assistant.schemas import Action, Intent
+from tests.conftest import TODAY
+
+
+def make_dm(settings, backend=None, store=None) -> DialogueManager:
+    return DialogueManager(
+        nlu=NLUEngine(settings, client=None, mode="rules"),
+        responder=Responder(settings, client=None),
+        backend=backend or DirectoryBackend(settings.directory_path),
+        store=store,
+        settings=settings,
+        today=TODAY,
+    )
+
+
+@pytest.fixture
+def dm(settings) -> DialogueManager:
+    return make_dm(settings)
+
+
+def run(dm, *texts, sid="s1"):
+    return [dm.handle(t, session_id=sid) for t in texts]
+
+
+# ============================ five use-case scenarios ============================
+def test_uc1_directory_question(dm):
+    r = dm.handle("who is the dermatologist")
+    assert r.action == Action.ANSWER_DIRECTORY
+    assert r.facts["entries"][0]["name"] == "Dr. Vikram Mehta"
+    assert "Dr. Vikram Mehta" in r.reply
+
+
+def test_uc2_opening_hours(dm):
+    sat, sun = run(dm, "what are your hours on Saturday", "and on Sunday?")
+    assert sat.action == Action.ANSWER_HOURS and sat.facts["hours"] == "09:00-13:00"
+    assert sun.facts["closed"] is True and "closed" in sun.reply.lower()
+
+
+def test_uc3_multi_turn_slot_filling_and_booking(dm):
+    """Context carried across turns; each missing slot is asked for in order."""
+    r1, r2, r3, r4 = run(dm, "I want to book an appointment with a cardiologist",
+                         "Wednesday", "3pm", "yes")
+    assert r1.action == Action.ASK_MISSING_SLOT and r1.facts["missing"] == ["date", "time"]
+    assert r1.pending_action == "awaiting_slot:date"
+    assert r2.action == Action.ASK_MISSING_SLOT and r2.facts["missing"] == ["time"]
+    assert r2.slots["specialty"] == "Cardiology"            # remembered from turn 1
+    assert r3.action == Action.CONFIRM_BOOKING
+    assert r3.facts == {"doctor": "Dr. Anita Rao", "specialty": "Cardiology",
+                        "date": "2026-12-09", "time": "15:00"}
+    assert r4.action == Action.BOOKING_CONFIRMED and r4.facts["booking_id"].startswith("CC-")
+    assert r4.phase == Phase.BOOKED.value
+
+
+def test_uc4_correction_before_confirmation(dm):
+    r1, r2, r3 = run(dm, "book Dr Rao on Wednesday at 3pm", "actually make it Friday", "yes")
+    assert r1.action == Action.CONFIRM_BOOKING
+    assert r2.action == Action.CORRECTION_APPLIED
+    assert r2.facts["changed"] == {"date": "2026-12-11"}
+    assert r2.facts["current"]["time"] == "15:00"            # untouched values kept
+    assert r3.action == Action.BOOKING_CONFIRMED and r3.facts["date"] == "2026-12-11"
+
+
+def test_uc5_unavailable_slot_offers_alternatives_and_user_picks(dm):
+    r1, r2, r3 = run(dm, "book Dr Rao on Friday at 10am", "the second one", "yes")
+    assert r1.action == Action.OFFER_ALTERNATIVES and r1.facts["reason"] == "already_booked"
+    alts = r1.facts["alternatives"]
+    assert 1 <= len(alts) <= 3 and all(a["doctor"] == "Dr. Anita Rao" for a in alts)
+    assert r2.action == Action.CONFIRM_BOOKING
+    assert (r2.facts["date"], r2.facts["time"]) == (alts[1]["date"], alts[1]["time"])
+    assert r3.action == Action.BOOKING_CONFIRMED
+
+
+# ============================ more behaviour ============================
+def test_reschedule_after_booking_cancels_old_booking(dm):
+    *_, booked, changed, rebooked = run(dm, "book Dr Rao on Wednesday at 3pm", "yes",
+                                        "actually make it 11am", "yes")
+    old = booked.facts["booking_id"]
+    assert changed.action == Action.CORRECTION_APPLIED and "reschedule:" + old in changed.notes
+    assert rebooked.facts["rescheduled_from"] == old
+    state = dm.get_state("s1")
+    assert [b.status for b in state.bookings] == ["cancelled", "confirmed"]
+
+
+def test_new_booking_after_booking_starts_fresh(dm):
+    *_, r = run(dm, "book Dr Rao on Wednesday at 3pm", "yes", "I want to book an appointment")
+    assert r.action == Action.ASK_MISSING_SLOT and r.facts["have"] == {}
+
+
+def test_deny_at_readback_keeps_details_and_asks_what_to_change(dm):
+    _, r = run(dm, "book Dr Rao on Wednesday at 3pm", "no")
+    assert r.action == Action.ASK_WHAT_TO_CHANGE
+    assert r.facts["current"]["doctor"] == "Dr. Anita Rao"
+    assert dm.get_state("s1").bookings == []
+
+
+def test_bare_time_answer_is_recovered(dm):
+    """The NLU can't classify a bare '10:30'; we asked for a time, so read it as one."""
+    *_, r = run(dm, "book Dr Rao on Wednesday", "10:30")
+    assert r.action == Action.CONFIRM_BOOKING and r.facts["time"] == "10:30"
+    assert "recovered_slot_answer" in r.notes
+
+
+def test_directory_question_mid_booking_keeps_the_booking(dm):
+    r1, r2, r3 = run(dm, "book a cardiologist on Wednesday", "which doctors do you have", "4pm")
+    assert r2.action == Action.ANSWER_DIRECTORY
+    assert r2.slots["specialty"] == "Cardiology" and r2.pending_action == "awaiting_slot:time"
+    assert r3.action == Action.CONFIRM_BOOKING and r3.facts["time"] == "16:00"
+
+
+def test_specialty_change_drops_doctor_of_old_specialty(dm):
+    _, r = run(dm, "book Dr Rao on Wednesday at 3pm", "actually I need a dermatologist instead")
+    assert r.slots["specialty"] == "Dermatology"
+    assert r.slots["doctor"] != "Dr. Anita Rao"
+
+
+def test_specialty_request_can_use_any_doctor_of_that_specialty(settings):
+    """Dr. Dsouza is busy Tue 11:00 in the stub; with no doctor named, any GP is fine,
+    and there is only one GP - so alternatives are offered for him."""
+    r = make_dm(settings).handle("book a general physician tomorrow at 11am")
+    assert r.action == Action.OFFER_ALTERNATIVES
+
+
+# ============================ negative / edge cases ============================
+def test_negative_past_date_is_rejected_and_not_stored(dm):
+    r = dm.handle("book Dr Rao on 2026-12-02 at 10am")
+    assert r.action == Action.INVALID_INPUT and r.facts["problem"] == "date_in_past"
+    assert r.slots["date"] is None and r.slots["doctor"] == "Dr. Anita Rao"
+    assert r.pending_action == "awaiting_slot:date"
+
+
+def test_negative_unknown_doctor_keeps_other_details(dm):
+    r1, r2 = run(dm, "book with Dr. Rau tomorrow at 10am", "Dr. Mehta then")
+    assert r1.action == Action.INVALID_INPUT and r1.facts["problem"] == "unknown_doctor"
+    assert r1.slots["date"] == "2026-12-08" and r1.slots["time"] == "10:00"
+    assert r2.action == Action.CONFIRM_BOOKING and r2.facts["doctor"] == "Dr. Vikram Mehta"
+
+
+def test_negative_emergency_mid_booking_abandons_flow(dm):
+    _, r = run(dm, "book Dr Rao on Wednesday at 3pm", "I have chest pain")
+    assert r.action == Action.EMERGENCY_REDIRECT and "112" in r.reply
+    assert r.phase == Phase.IDLE.value and r.slots["doctor"] is None
+
+
+def test_edge_gibberish_mid_booking_clarifies_without_losing_state(dm):
+    _, r1, r2 = run(dm, "book Dr Rao on Wednesday", "asdfgh", "3pm")
+    assert r1.action == Action.CLARIFY and r1.slots["doctor"] == "Dr. Anita Rao"
+    assert r2.action == Action.CONFIRM_BOOKING          # context survived the bad turn
+
+
+def test_edge_out_of_scope_mid_booking(dm):
+    _, r1, r2 = run(dm, "book Dr Rao on Wednesday", "what medicine should I take", "3pm")
+    assert r1.action == Action.OUT_OF_SCOPE
+    assert r2.action == Action.CONFIRM_BOOKING
+
+
+def test_edge_closed_day_offers_other_days(dm):
+    r = dm.handle("book Dr Nair on Sunday at 10am")
+    assert r.action == Action.OFFER_ALTERNATIVES and r.facts["reason"] == "clinic_closed"
+    assert all(a["date"] != "2026-12-13" for a in r.facts["alternatives"])
+
+
+def test_edge_yes_with_nothing_pending(dm):
+    r = dm.handle("yes")
+    assert r.action == Action.CLARIFY
+
+
+def test_edge_slot_taken_between_check_and_book(settings):
+    backend = DirectoryBackend(settings.directory_path)
+    dm = make_dm(settings, backend=backend)
+    dm.handle("book Dr Rao on Wednesday at 3pm")
+    backend.book("Dr. Anita Rao", "2026-12-09", "15:00", "someone-else")   # race
+    r = dm.handle("yes")
+    assert r.action == Action.OFFER_ALTERNATIVES and "slot_taken_at_booking" in r.notes
+
+
+def test_error_in_backend_gives_error_reply_and_keeps_state(settings):
+    class Broken(DirectoryBackend):
+        def check(self, *a, **k):
+            raise RuntimeError("db down")
+
+    dm = make_dm(settings, backend=Broken(settings.directory_path))
+    r1 = dm.handle("book Dr Rao on Wednesday")
+    r2 = dm.handle("3pm")
+    assert r2.action == Action.ERROR and "went wrong" in r2.reply
+    assert r2.slots == r1.slots                                # half-updated state discarded
+
+
+def test_sessions_are_isolated(dm):
+    dm.handle("book Dr Rao on Wednesday", session_id="a")
+    r = dm.handle("3pm", session_id="b")
+    assert r.action != Action.CONFIRM_BOOKING
+
+
+def test_sqlite_memory_survives_restart(settings, tmp_path):
+    db = tmp_path / "sessions.db"
+    make_dm(settings, store=SQLiteStore(db)).handle("book Dr Rao on Wednesday", session_id="p")
+    r = make_dm(settings, store=SQLiteStore(db)).handle("3pm", session_id="p")
+    assert r.action == Action.CONFIRM_BOOKING
+    assert r.intent == Intent.BOOK_APPOINTMENT
+
+
+def test_turn_result_has_trace_and_latency(dm):
+    r = dm.handle("book Dr Rao on Wednesday at 3pm")
+    assert set(r.latency_ms) == {"nlu", "policy", "render", "total"}
+    assert r.nlu_source == "rules" and r.notes
+
+
+def test_stub_backend_rejects_double_booking(settings):
+    b = DirectoryBackend(settings.directory_path)
+    b.book("Dr. Anita Rao", "2026-12-09", "15:00", "x")
+    with pytest.raises(SlotTaken):
+        b.book("Dr. Anita Rao", "2026-12-09", "15:00", "y")
