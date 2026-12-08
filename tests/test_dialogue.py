@@ -12,16 +12,21 @@ from clinic_assistant.dialogue import DialogueManager
 from clinic_assistant.dialogue.backend import SlotTaken
 from clinic_assistant.dialogue.backend_stub import DirectoryBackend
 from clinic_assistant.dialogue.memory import SQLiteStore
-from clinic_assistant.dialogue.state import Phase
+from clinic_assistant.dialogue.state import DialogueState, Phase
 from clinic_assistant.llm.render import Responder
 from clinic_assistant.nlu.hybrid import NLUEngine
 from clinic_assistant.schemas import Action, Intent
 from tests.conftest import TODAY
 
 
-def make_dm(settings, backend=None, store=None) -> DialogueManager:
-    """Deterministic manager: no LLM anywhere, fixed date."""
-    return DialogueManager(
+PATIENT = {"patient_name": "Test Patient", "phone": "9876543210"}
+KNOWN_SESSIONS = ("default", "s1", "p")
+
+
+def make_dm(settings, backend=None, store=None, known_patient=True) -> DialogueManager:
+    """Deterministic manager: no LLM anywhere, fixed date. With `known_patient`, the test
+    sessions start with a synthetic patient on file so flows go straight to the read-back."""
+    dm = DialogueManager(
         nlu=NLUEngine(settings, client=None, mode="rules"),
         responder=Responder(settings, client=None),
         backend=backend or DirectoryBackend(settings.directory_path),
@@ -29,6 +34,14 @@ def make_dm(settings, backend=None, store=None) -> DialogueManager:
         settings=settings,
         today=TODAY,
     )
+    if known_patient:
+        for sid in KNOWN_SESSIONS:
+            if dm.store.load(sid) is None:
+                state = DialogueState(session_id=sid)
+                state.slots.patient_name = PATIENT["patient_name"]
+                state.slots.phone = PATIENT["phone"]
+                dm.store.save(state)
+    return dm
 
 
 @pytest.fixture
@@ -62,8 +75,8 @@ def test_uc3_multi_turn_slot_filling_and_booking(dm):
     assert r2.action == Action.ASK_MISSING_SLOT and r2.facts["missing"] == ["time"]
     assert r2.slots["specialty"] == "Cardiology"
     assert r3.action == Action.CONFIRM_BOOKING
-    assert r3.facts == {"doctor": "Dr. Anita Rao", "specialty": "Cardiology",
-                        "date": "2026-12-09", "time": "15:00"}
+    assert {k: r3.facts[k] for k in ("doctor", "specialty", "date", "time")} == {
+        "doctor": "Dr. Anita Rao", "specialty": "Cardiology", "date": "2026-12-09", "time": "15:00"}
     assert r4.action == Action.BOOKING_CONFIRMED and r4.facts["booking_id"].startswith("CC-")
     assert r4.phase == Phase.BOOKED.value
 
@@ -99,7 +112,8 @@ def test_reschedule_after_booking_cancels_old_booking(dm):
 
 def test_new_booking_after_booking_starts_fresh(dm):
     *_, r = run(dm, "book Dr Rao on Wednesday at 3pm", "yes", "I want to book an appointment")
-    assert r.action == Action.ASK_MISSING_SLOT and r.facts["have"] == {}
+    assert r.action == Action.ASK_MISSING_SLOT
+    assert not {"doctor", "date", "time"} & set(r.facts["have"])
 
 
 def test_deny_at_readback_keeps_details_and_asks_what_to_change(dm):
@@ -263,3 +277,63 @@ def test_period_with_no_free_slots(settings):
     *_, r = run(dm, "book Dr Nair on Saturday", "evening")
     assert r.action == Action.SLOT_UNAVAILABLE and r.facts["reason"] == "no_free_evening_slots"
     assert r.pending_action == "awaiting_slot:time"
+
+
+@pytest.fixture
+def new_dm(settings) -> DialogueManager:
+    return make_dm(settings, known_patient=False)
+
+
+def test_patient_details_asked_after_slot_is_free(new_dm):
+    r1, r2, r3, r4 = run(new_dm, "book Dr Rao on Wednesday at 3pm", "my name is priya sharma",
+                         "+91 98765 43210", "yes")
+    assert r1.action == Action.ASK_MISSING_SLOT and r1.facts["missing"] == ["patient_name", "phone"]
+    assert r2.facts["missing"] == ["phone"] and r2.slots["patient_name"] == "Priya Sharma"
+    assert r3.action == Action.CONFIRM_BOOKING and r3.facts["phone"] == "******3210"
+    assert "Priya Sharma" in r3.reply and "9876543210" not in r3.reply
+    assert r4.action == Action.BOOKING_CONFIRMED and r4.facts["patient_name"] == "Priya Sharma"
+    booking = new_dm.get_state("s1").bookings[0]
+    assert booking.phone == "9876543210"
+
+
+def test_unavailable_slot_is_reported_before_asking_personal_details(new_dm):
+    r = new_dm.handle("book Dr Rao on Friday at 10am", session_id="s1")
+    assert r.action == Action.OFFER_ALTERNATIVES
+
+
+def test_name_and_phone_in_one_message(new_dm):
+    *_, r = run(new_dm, "book Dr Rao on Wednesday at 3pm", "Priya Sharma, 9876543210")
+    assert r.action == Action.CONFIRM_BOOKING and r.slots["patient_name"] == "Priya Sharma"
+
+
+@pytest.mark.parametrize("bad", ["12345", "98765 4321", "1234567890"])
+def test_negative_invalid_phone_rejected(new_dm, bad):
+    *_, r = run(new_dm, "book Dr Rao on Wednesday at 3pm", "Priya Sharma", bad)
+    assert r.action == Action.INVALID_INPUT and r.facts["problem"] == "invalid_phone"
+    assert r.pending_action == "awaiting_slot:phone"
+
+
+def test_negative_invalid_name_rejected(new_dm):
+    *_, r = run(new_dm, "book Dr Rao on Wednesday at 3pm", "123")
+    assert r.action == Action.INVALID_INPUT and r.facts["problem"] == "invalid_name"
+
+
+def test_doctor_change_while_asking_name_is_not_taken_as_name(new_dm):
+    *_, r = run(new_dm, "book Dr Rao on Wednesday at 3pm", "Dr Nair")
+    assert r.slots["doctor"] == "Dr. Priya Nair" and r.slots.get("patient_name") is None
+
+
+def test_phone_correction_at_readback(dm):
+    _, r = run(dm, "book Dr Rao on Wednesday at 3pm", "actually my number is 9123456789")
+    assert r.action == Action.CORRECTION_APPLIED and r.facts["changed"] == {"phone": "******6789"}
+
+
+def test_patient_details_kept_for_next_booking(new_dm):
+    *_, r = run(new_dm, "book Dr Rao on Wednesday at 3pm", "Priya Sharma", "9876543210", "yes",
+                "book Dr Nair on Friday at 11am")
+    assert r.action == Action.CONFIRM_BOOKING and r.facts["patient_name"] == "Priya Sharma"
+
+
+def test_redacted_state_masks_phone(dm):
+    dm.handle("book Dr Rao on Wednesday at 3pm", session_id="s1")
+    assert dm.get_state("s1").redacted()["slots"]["phone"] == "******3210"
