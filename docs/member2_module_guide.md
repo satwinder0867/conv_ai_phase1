@@ -67,7 +67,8 @@ of the same specialty.
 |---|---|
 | 1. Safety | `emergency` → `reset_flow()` and `EMERGENCY_REDIRECT`. Checked before anything else. |
 | 2. Pick by position | While choosing an alternative, "the second one", "option 2" or "2" selects it (`_ordinal`). A plain "yes" works only when exactly one option was offered. |
-| 3. Not understood | When the NLU gives up: if a booking is in progress and the text is a date or time, read it as that slot (`_recover_slot_answer`, expected-slot biasing). During a read-back, the recovered value counts as a correction. Otherwise reply `CLARIFY` and keep the state. |
+| 3a. Time-of-day answer | Asked for a time and got "morning" / "afternoon" / "anytime" → `_suggest_times()` lists up to 3 free slots in that window (`SUGGEST_TIMES`). If days were on offer, the first offered day is used. |
+| 3. Not understood | When the NLU gives up: if a booking is in progress and the text is a date or time, read it as that slot (`_recover_slot_answer`, expected-slot biasing). A bare hour counts too when we asked for a time: "morning 10" → 10:00, "4" → 16:00 (`_bare_hour`). During a read-back, the recovered value counts as a correction. Otherwise reply `CLARIFY` and keep the state. |
 | 4. Dispatch | greeting, out of scope, hours, directory, confirm, deny, book or modify. |
 
 Booking path, `_task(state, parse, correction)`:
@@ -79,8 +80,11 @@ Booking path, `_task(state, parse, correction)`:
 6. "change it" with no value → `ASK_WHAT_TO_CHANGE`.
 7. Otherwise call `_advance()`.
 
-`_advance(state, changed)` moves the booking forward as far as the slots allow:
-missing slot → `ASK_MISSING_SLOT`; else `backend.check()` → available → `CONFIRM_BOOKING`
+`_advance(state, changed)` moves the booking forward as far as the slots allow.
+First, as soon as a date is known, `_day_unavailable()` checks the clinic is open and the
+doctor (or any doctor of the specialty) works that weekday; if not, it offers the next 3
+working days (`OFFER_ALTERNATIVES` with date-only options) instead of asking for a time.
+Then: missing slot → `ASK_MISSING_SLOT`; else `backend.check()` → available → `CONFIRM_BOOKING`
 (or `CORRECTION_APPLIED` after a change); not available → `OFFER_ALTERNATIVES` (up to 3),
 or `SLOT_UNAVAILABLE` if there are none.
 
@@ -120,17 +124,18 @@ isolated, which means multiple users are supported.
 within opening hours, each doctor's working days, demo busy slots (`SEED_BUSY`: Dr. Rao on
 Fridays at 10:00 and 10:30), and in-memory bookings `CC-1001…`.
 
-## 6. Tests: `tests/test_dialogue.py` (25 tests)
+## 6. Tests: `tests/test_dialogue.py` (34 tests)
 * Five use cases: directory question, opening hours, multi-turn slot filling into a booking, correction before confirmation, unavailable slot → alternatives → pick → book.
 * Behaviour: reschedule after booking, new booking after booking, "no" at the read-back, bare `10:30` recovered, a directory question in the middle of a booking, a specialty change, sessions isolated, SQLite memory surviving a restart.
+* Found in the Prayogshala run: the doctor's working day is checked before asking for a time, picking an offered day, bare-hour answers ("morning 10", "4"), time-of-day answers, and a time of day with no free slots.
 * Negative and edge cases: past date, unknown doctor, emergency in the middle of a booking, gibberish, out-of-scope question, closed day, "yes" with nothing pending, slot taken between check and book, backend crash.
 
 Run them with `pytest -q tests/test_dialogue.py`, or try the flow yourself with `python scripts/chat.py --mode rules --debug`.
 
-## 7. Change to the shared contract
-Added `Action.ASK_WHAT_TO_CHANGE` (facts: `current`, `rescheduling`), with a template and LLM
-guidance, for the reply after the user says "no" to a read-back. No existing action needed to
-change.
+## 7. Changes to the shared contract
+Added two actions, each with a template and LLM guidance. No existing action changed.
+* `ASK_WHAT_TO_CHANGE` (facts: `current`, `rescheduling`): the reply after the user says "no" to a read-back.
+* `SUGGEST_TIMES` (facts: `period`, `have`, `options: [{doctor, date, time}]`): free slots after "morning" / "afternoon" / "anytime".
 
 ## 8. Known limitations (for the report)
 * No explicit "cancel my booking" intent yet. A correction after booking reschedules, but a plain cancellation isn't supported (Phase II).

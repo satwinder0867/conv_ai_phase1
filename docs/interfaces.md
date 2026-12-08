@@ -103,8 +103,10 @@ show(turn.reply)
 `latency_ms = {nlu, policy, render, total}` — log these for evaluation.
 `dm.reset(session_id)` clears a conversation; `dm.get_state(session_id)` shows it.
 
-New action added by Member 2: `ask_what_to_change` — facts `current: {doctor,specialty,date,time}`,
-`rescheduling: bool` (user said "no" to a read-back).
+New actions added by Member 2:
+* `ask_what_to_change` — facts `current: {doctor,specialty,date,time}`, `rescheduling: bool` (user said "no" to a read-back).
+* `suggest_times` — facts `period`, `have: {doctor,specialty,date}`, `options: [{doctor,date,time}]` (user answered "morning"/"afternoon"/"anytime").
+* `offer_alternatives` may now carry date-only options `[{doctor,specialty,date}]` when the doctor doesn't work the requested day.
 
 ## 5. Backend (Member 3) — the dialogue manager calls this
 
