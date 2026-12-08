@@ -1,3 +1,9 @@
+"""Dialogue manager tests: rules NLU, template replies and the stub backend, so no network.
+
+TODAY is Monday 2026-12-07. Stub facts relied on: Dr. Anita Rao works Mon/Wed/Fri and her
+Friday 10:00 and 10:30 slots are taken; the clinic is closed on Sundays and shuts at 13:00
+on Saturdays.
+"""
 from __future__ import annotations
 
 import pytest
@@ -14,6 +20,7 @@ from tests.conftest import TODAY
 
 
 def make_dm(settings, backend=None, store=None) -> DialogueManager:
+    """Deterministic manager: no LLM anywhere, fixed date."""
     return DialogueManager(
         nlu=NLUEngine(settings, client=None, mode="rules"),
         responder=Responder(settings, client=None),
@@ -30,6 +37,7 @@ def dm(settings) -> DialogueManager:
 
 
 def run(dm, *texts, sid="s1"):
+    """Send several messages in one session and return every TurnResult."""
     return [dm.handle(t, session_id=sid) for t in texts]
 
 

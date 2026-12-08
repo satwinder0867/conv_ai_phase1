@@ -1,3 +1,4 @@
+"""Terminal chat with the full assistant. `--mode rules` runs fully offline; `--debug` shows the trace."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +17,7 @@ from clinic_assistant.nlu.hybrid import NLUEngine
 
 
 def main() -> None:
+    """Parse arguments, build the assistant and run the read-eval-print loop."""
     ap = argparse.ArgumentParser(description="Chat with the CityCare clinic assistant.")
     ap.add_argument("--mode", choices=["hybrid", "rules", "llm"], default="hybrid")
     ap.add_argument("--session", default="cli")
@@ -26,6 +28,7 @@ def main() -> None:
 
     settings = load_settings()
     if args.mode == "rules":
+        # Disable the LLM in settings: passing client=None alone still builds one from settings.
         settings = replace(settings, llm_enabled=False)
         nlu = NLUEngine(settings, mode="rules")
         responder = Responder(settings)
