@@ -58,7 +58,7 @@ def main() -> None:
             continue
         if text == "/state":
             st = dm.get_state(args.session)
-            print(json.dumps(st.model_dump(exclude={"history"}), indent=2, default=str), "\n")
+            print(json.dumps(st.redacted(), indent=2, default=str), "\n")
             continue
 
         r = dm.handle(text, session_id=args.session)
