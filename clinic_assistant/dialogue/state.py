@@ -29,6 +29,8 @@ class Phase(str, Enum):
     AWAITING_CONFIRMATION = "awaiting_confirmation"
     CHOOSING_ALTERNATIVE = "choosing_alternative"
     BOOKED = "booked"
+    AWAITING_CANCEL_CONFIRMATION = "awaiting_cancel_confirmation"
+    CHOOSING_BOOKING = "choosing_booking"
 
 
 class BookingSlots(BaseModel):
@@ -79,7 +81,7 @@ class BookingSlots(BaseModel):
 
 
 class Booking(BaseModel):
-    """A booking made in this session; `status` becomes "cancelled" when rescheduled."""
+    """A booking made in this session. `status` is confirmed, cancelled or rescheduled."""
 
     booking_id: str
     doctor: str
@@ -90,6 +92,11 @@ class Booking(BaseModel):
     patient_name: Optional[str] = None
     phone: Optional[str] = None
     status: str = "confirmed"
+
+    def summary(self) -> dict[str, Any]:
+        """Facts describing the booking for the renderer (no patient details)."""
+        return {"booking_id": self.booking_id, "doctor": self.doctor, "specialty": self.specialty,
+                "date": self.date, "time": self.time}
 
 
 class DialogueState(BaseModel):
@@ -104,6 +111,8 @@ class DialogueState(BaseModel):
     auto_doctor: bool = False
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
     reschedule_of: Optional[str] = None
+    cancel_target: Optional[str] = None
+    cancel_options: list[str] = Field(default_factory=list)
     bookings: list[Booking] = Field(default_factory=list)
     history: list[Turn] = Field(default_factory=list)
     last_intent: Optional[Intent] = None
@@ -114,9 +123,9 @@ class DialogueState(BaseModel):
 
     def pending_action(self) -> Optional[str]:
         """What the assistant is waiting for, encoded as the NLU contract expects."""
-        if self.phase == Phase.AWAITING_CONFIRMATION:
+        if self.phase in (Phase.AWAITING_CONFIRMATION, Phase.AWAITING_CANCEL_CONFIRMATION):
             return "awaiting_confirmation"
-        if self.phase == Phase.CHOOSING_ALTERNATIVE:
+        if self.phase in (Phase.CHOOSING_ALTERNATIVE, Phase.CHOOSING_BOOKING):
             return "awaiting_choice"
         if self.pending_slot:
             return f"awaiting_slot:{self.pending_slot}"
@@ -139,11 +148,21 @@ class DialogueState(BaseModel):
             self.history = self.history[-MAX_HISTORY:]
 
     def active_booking(self) -> Optional[Booking]:
-        """Most recent booking that has not been cancelled."""
-        for b in reversed(self.bookings):
-            if b.status == "confirmed":
-                return b
-        return None
+        """Most recent booking that is still confirmed."""
+        active = self.active_bookings()
+        return active[-1] if active else None
+
+    def active_bookings(self) -> list[Booking]:
+        """Bookings still confirmed, oldest first."""
+        return [b for b in self.bookings if b.status == "confirmed"]
+
+    def find_booking(self, booking_id: str) -> Optional[Booking]:
+        """Booking with this reference, whatever its status."""
+        return next((b for b in self.bookings if b.booking_id == booking_id), None)
+
+    def settle(self) -> None:
+        """Return to the resting phase: BOOKED if any booking is active, else IDLE."""
+        self.phase = Phase.BOOKED if self.active_bookings() else Phase.IDLE
 
     def reset_flow(self) -> None:
         """Abandon the booking in progress. History, past bookings and the patient's
@@ -154,6 +173,8 @@ class DialogueState(BaseModel):
         self.auto_doctor = False
         self.alternatives = []
         self.reschedule_of = None
+        self.cancel_target = None
+        self.cancel_options = []
 
     def redacted(self) -> dict[str, Any]:
         """State as a dict with phone numbers masked, for display and debugging."""
