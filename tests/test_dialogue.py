@@ -107,7 +107,7 @@ def test_reschedule_after_booking_cancels_old_booking(dm):
     assert changed.action == Action.CORRECTION_APPLIED and "reschedule:" + old in changed.notes
     assert rebooked.facts["rescheduled_from"] == old
     state = dm.get_state("s1")
-    assert [b.status for b in state.bookings] == ["cancelled", "confirmed"]
+    assert [b.status for b in state.bookings] == ["rescheduled", "confirmed"]
 
 
 def test_new_booking_after_booking_starts_fresh(dm):
@@ -337,3 +337,86 @@ def test_patient_details_kept_for_next_booking(new_dm):
 def test_redacted_state_masks_phone(dm):
     dm.handle("book Dr Rao on Wednesday at 3pm", session_id="s1")
     assert dm.get_state("s1").redacted()["slots"]["phone"] == "******3210"
+
+
+BOOK_WED = ("book Dr Rao on Wednesday at 3pm", "yes")
+BOOK_FRI = ("book Dr Nair on Friday at 11am", "yes")
+
+
+def test_cancel_booking_asks_confirmation_then_frees_slot(dm, settings):
+    *_, ask, done = run(dm, *BOOK_WED, "cancel my appointment", "yes")
+    assert ask.action == Action.CONFIRM_CANCEL and ask.facts["booking"]["booking_id"] == "CC-1001"
+    assert done.action == Action.BOOKING_CANCELLED and "CC-1001" in done.reply
+    assert dm.get_state("s1").bookings[0].status == "cancelled"
+    assert done.phase == Phase.IDLE.value
+    again = dm.handle("book Dr Rao on Wednesday at 3pm", session_id="default")
+    assert again.action == Action.CONFIRM_BOOKING             # the slot is free again
+
+
+def test_cancel_declined_keeps_booking(dm):
+    *_, r = run(dm, *BOOK_WED, "cancel my appointment", "no")
+    assert r.action == Action.CANCEL_ABORTED
+    assert dm.get_state("s1").bookings[0].status == "confirmed"
+    assert r.phase == Phase.BOOKED.value
+
+
+def test_cancel_with_several_bookings_asks_which(dm):
+    *_, which, ask, done = run(dm, *BOOK_WED, *BOOK_FRI, "cancel my appointment",
+                               "the second one", "yes")
+    assert which.action == Action.CHOOSE_BOOKING and len(which.facts["bookings"]) == 2
+    assert ask.facts["booking"]["doctor"] == "Dr. Priya Nair"
+    assert done.action == Action.BOOKING_CANCELLED
+    assert [b.status for b in dm.get_state("s1").bookings] == ["confirmed", "cancelled"]
+
+
+@pytest.mark.parametrize("request_text, ref", [
+    ("cancel CC-1001", "CC-1001"),
+    ("please cancel my appointment on wednesday", "CC-1001"),
+    ("I want to cancel my appointment with Dr Nair", "CC-1002"),
+])
+def test_cancel_picks_booking_by_reference_date_or_doctor(dm, request_text, ref):
+    *_, r = run(dm, *BOOK_WED, *BOOK_FRI, request_text)
+    assert r.action == Action.CONFIRM_CANCEL and r.facts["booking"]["booking_id"] == ref
+
+
+def test_negative_cancel_with_no_bookings(dm):
+    r = dm.handle("cancel my booking", session_id="s1")
+    assert r.action == Action.NO_BOOKING
+
+
+def test_negative_cancel_unknown_reference(dm):
+    *_, r = run(dm, *BOOK_WED, "cancel CC-9999")
+    assert r.action == Action.NO_BOOKING
+
+
+def test_cancel_already_cancelled_booking_finds_nothing(dm):
+    *_, r = run(dm, *BOOK_WED, "cancel my appointment", "yes", "cancel CC-1001")
+    assert r.action == Action.NO_BOOKING
+
+
+@pytest.mark.parametrize("stop", ["never mind", "cancel", "stop", "forget it"])
+def test_abandon_booking_in_progress(dm, stop):
+    _, r = run(dm, "book Dr Rao on Wednesday", stop)
+    assert r.action == Action.FLOW_ABANDONED and "Nothing was booked" in r.reply
+    assert r.phase == Phase.IDLE.value and r.slots["doctor"] is None
+    assert dm.get_state("s1").bookings == []
+
+
+def test_abandon_reschedule_keeps_existing_booking(dm):
+    *_, r = run(dm, *BOOK_WED, "actually make it 11am", "stop")
+    assert r.action == Action.FLOW_ABANDONED and r.facts["rescheduling"] is True
+    booking = dm.get_state("s1").active_booking()
+    assert booking.time == "15:00" and r.phase == Phase.BOOKED.value
+
+
+def test_other_message_during_cancel_confirmation_leaves_cancel_mode(dm):
+    *_, r = run(dm, *BOOK_WED, "cancel my appointment", "what are your hours on Saturday")
+    assert r.action == Action.ANSWER_HOURS and r.phase == Phase.BOOKED.value
+    assert dm.get_state("s1").bookings[0].status == "confirmed"
+
+
+def test_emergency_during_cancel_confirmation(dm):
+    *_, r = run(dm, *BOOK_WED, "cancel my appointment", "I have chest pain")
+    assert r.action == Action.EMERGENCY_REDIRECT
+    assert dm.get_state("s1").bookings[0].status == "confirmed"
+    assert r.phase == Phase.BOOKED.value
