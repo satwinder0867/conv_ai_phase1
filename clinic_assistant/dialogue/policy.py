@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from clinic_assistant.dialogue.backend import ClinicBackend, SlotTaken
 from clinic_assistant.dialogue.state import (
-    BOOKING_FIELDS, Booking, BookingSlots, DialogueState, Phase,
+    BOOKING_FIELDS, PATIENT_FIELDS, Booking, BookingSlots, DialogueState, Phase, mask_phone,
 )
 from clinic_assistant.nlu import dates
 from clinic_assistant.schemas import Action, Intent, ParseResult, Slots
@@ -81,6 +81,32 @@ def _bare_hour(text: str) -> Optional[str]:
     return f"{h:02d}:00"
 
 
+_PHONE_RE = re.compile(r"(?:\+?91[\s-]?|0)?([6-9](?:[\s-]?\d){9})(?!\d)")
+_DIGIT_RUN = re.compile(r"\d[\d\s-]{6,}\d")
+_NAME_PREFIX = re.compile(
+    r"^\s*(?:(?:my|the|patient'?s?)\s+)?(?:full\s+)?name\s+is\s+|^\s*(?:i\s+am|i'?m|this\s+is|it'?s)\s+",
+    re.I)
+_NAME_CUE = re.compile(r"\b(?:my|patient'?s?)\s+(?:full\s+)?name\s+is\s+(.+)", re.I)
+_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .'-]{1,49}$")
+_NOT_A_NAME = re.compile(r"^(dr\.?|doctor)\b|\b(book|appointment|tomorrow|today|yes|no)\b", re.I)
+
+
+def _phone(text: str) -> Optional[str]:
+    """Indian mobile number in the text as 10 digits (accepts +91/0 and spaces), or None."""
+    m = _PHONE_RE.search(text)
+    return re.sub(r"\D", "", m.group(1)) if m else None
+
+
+def _name(text: str) -> Optional[str]:
+    """Patient name from a reply such as 'my name is ravi kumar', title-cased, or None."""
+    t = _PHONE_RE.sub(" ", text)
+    t = _NAME_PREFIX.sub("", t).strip(" ,.;:!")
+    t = re.sub(r"\s+", " ", t)
+    if not _NAME_RE.match(t) or _NOT_A_NAME.search(t) or sum(c.isalpha() for c in t) < 2:
+        return None
+    return " ".join(w[:1].upper() + w[1:] for w in t.split(" "))
+
+
 def _mins(hhmm: str) -> int:
     """'HH:MM' -> minutes since midnight."""
     return int(hhmm[:2]) * 60 + int(hhmm[3:])
@@ -131,6 +157,11 @@ class DialoguePolicy:
         if intent == Intent.EMERGENCY:
             state.reset_flow()
             return Decision(Action.EMERGENCY_REDIRECT, {}, ["emergency"])
+
+        patient = self._patient_details(state, parse, text)
+        if patient is not None:
+            state.clarify_streak = 0
+            return patient
 
         if state.phase == Phase.CHOOSING_ALTERNATIVE and intent in (Intent.UNKNOWN, Intent.CONFIRM):
             idx = _ordinal(text, len(state.alternatives))
@@ -212,7 +243,8 @@ class DialoguePolicy:
             if correction and booked:
                 state.slots = BookingSlots(doctor=booked.doctor, specialty=booked.specialty,
                                            service=booked.service, date=booked.date,
-                                           time=booked.time)
+                                           time=booked.time, patient_name=booked.patient_name,
+                                           phone=booked.phone)
                 state.reschedule_of = booked.booking_id
                 state.auto_doctor = False
                 notes.append(f"reschedule:{booked.booking_id}")
@@ -296,8 +328,16 @@ class DialoguePolicy:
                 s.doctor = avail.doctor
                 state.auto_doctor = True
             s.specialty = avail.specialty or s.specialty
-            state.phase = Phase.AWAITING_CONFIRMATION
             state.alternatives = []
+            # Personal details are requested only once the slot is known to be free.
+            patient_missing = s.missing_patient()
+            if patient_missing:
+                state.phase = Phase.COLLECTING
+                state.pending_slot = patient_missing[0]
+                have = {k: v for k, v in s.public().items() if v}
+                return Decision(Action.ASK_MISSING_SLOT, {"missing": patient_missing, "have": have},
+                                ["available", f"missing:{','.join(patient_missing)}"])
+            state.phase = Phase.AWAITING_CONFIRMATION
             if changed:
                 return Decision(Action.CORRECTION_APPLIED,
                                 {"changed": changed, "current": s.public()}, ["available"])
@@ -338,13 +378,15 @@ class DialoguePolicy:
             s = state.slots
             try:
                 booking_id = self.backend.book(s.doctor, s.date, s.time, state.session_id,
-                                               service=s.service)
+                                               service=s.service, patient_name=s.patient_name,
+                                               phone=s.phone)
             except SlotTaken:  # taken between check and book: re-check and offer options
                 d = self._advance(state)
                 d.notes.insert(0, "slot_taken_at_booking")
                 return d
             facts = {"doctor": s.doctor, "specialty": s.specialty, "date": s.date,
-                     "time": s.time, "booking_id": booking_id}
+                     "time": s.time, "patient_name": s.patient_name,
+                     "phone": mask_phone(s.phone), "booking_id": booking_id}
             notes = [f"booked:{booking_id}"]
             if state.reschedule_of:
                 self.backend.cancel(state.reschedule_of)
@@ -355,7 +397,8 @@ class DialoguePolicy:
                 notes.append(f"cancelled:{state.reschedule_of}")
             state.bookings.append(Booking(booking_id=booking_id, doctor=s.doctor,
                                           specialty=s.specialty, service=s.service,
-                                          date=s.date, time=s.time))
+                                          date=s.date, time=s.time,
+                                          patient_name=s.patient_name, phone=s.phone))
             state.reset_flow()
             state.phase = Phase.BOOKED
             return Decision(Action.BOOKING_CONFIRMED, facts, notes)
@@ -377,6 +420,54 @@ class DialoguePolicy:
             state.pending_slot = None
             return Decision(Action.ASK_WHAT_TO_CHANGE, self._change_facts(state), ["declined"])
         return Decision(Action.CLARIFY, {}, ["deny_with_nothing_pending"])
+
+    def _patient_details(self, state: DialogueState, parse: ParseResult,
+                         text: str) -> Optional[Decision]:
+        """Take the patient's name/phone from the message when it is being asked for or is
+        stated explicitly during a booking. None when the message is about something else."""
+        if parse.intent in (Intent.EMERGENCY, Intent.OUT_OF_SCOPE, Intent.DENY, Intent.CONFIRM):
+            return None
+        in_flow = state.phase in (Phase.COLLECTING, Phase.AWAITING_CONFIRMATION,
+                                  Phase.CHOOSING_ALTERNATIVE)
+        if not in_flow:
+            return None
+        asking = state.pending_slot if state.pending_slot in PATIENT_FIELDS else None
+        # Messages carrying appointment details are handled by the normal booking path.
+        if parse.slots.date or parse.slots.time:
+            return None
+
+        s = state.slots
+        changed: dict[str, Any] = {}
+        phone = _phone(text)
+        if phone:
+            if phone != s.phone:
+                changed["phone"] = mask_phone(phone)
+            s.phone = phone
+        name_text = _NAME_CUE.search(text)
+        if asking == "patient_name" or name_text:
+            name = _name(name_text.group(1) if name_text else text)
+            if name:
+                if name != s.patient_name:
+                    changed["patient_name"] = name
+                s.patient_name = name
+            elif asking == "patient_name" and not phone:
+                if parse.slots.filled():
+                    return None            # e.g. "Dr Mehta": a booking change, not a name
+                return Decision(Action.INVALID_INPUT, {"problem": "invalid_name", "detail": ""},
+                                ["rejected:invalid_name"])
+        if asking == "phone" and not phone:
+            if _DIGIT_RUN.search(text) or not parse.slots.filled():
+                return Decision(Action.INVALID_INPUT, {"problem": "invalid_phone", "detail": ""},
+                                ["rejected:invalid_phone"])
+            return None
+        if not changed and not (phone or name_text):
+            return None
+
+        notes = [f"captured:{','.join(changed) or 'unchanged'}"]
+        correction = state.phase == Phase.AWAITING_CONFIRMATION and bool(changed)
+        d = self._advance(state, changed if correction else None)
+        d.notes[:0] = notes
+        return d
 
     def _working_days(self, state: DialogueState) -> set[str]:
         """Weekdays the chosen doctor (or any doctor of the specialty) works."""
