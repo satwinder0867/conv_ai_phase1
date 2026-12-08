@@ -87,3 +87,38 @@ Always template-only (never LLM): `emergency_redirect`, `error`.
 * **Member 3**: keep `data/clinic_directory.json` keys `doctors[].name/specialty`, `specialties[].name/synonyms`,
   `services[].name/synonyms` — the NLU's entity dictionary is built from them (add a doctor → NLU learns it).
 * **Member 4**: construct `NLUEngine()` / `Responder()` once; both read `.env`. Never log the API key.
+
+## 4. Dialogue manager (Member 2) — Member 4 calls this
+
+```python
+from clinic_assistant.dialogue import DialogueManager
+from clinic_assistant.dialogue.memory import SQLiteStore   # optional; default is in-memory
+
+dm = DialogueManager(store=SQLiteStore("data/sessions.db"))   # build once at app start
+turn = dm.handle(user_text, session_id=user_session_id)       # -> TurnResult, never raises
+show(turn.reply)
+```
+`TurnResult` also carries `intent`, `action`, `facts`, `phase`, `slots`, `pending_action`,
+`notes` (why the policy decided), `nlu_source`, `used_llm_render`, `grounded`, and
+`latency_ms = {nlu, policy, render, total}` — log these for evaluation.
+`dm.reset(session_id)` clears a conversation; `dm.get_state(session_id)` shows it.
+
+New action added by Member 2: `ask_what_to_change` — facts `current: {doctor,specialty,date,time}`,
+`rescheduling: bool` (user said "no" to a read-back).
+
+## 5. Backend (Member 3) — the dialogue manager calls this
+
+Implement `clinic_assistant/dialogue/backend.py::ClinicBackend` and pass it as
+`DialogueManager(backend=...)`. `dialogue/backend_stub.py` is a working stub to replace.
+
+| method | returns |
+|---|---|
+| `clinic_name()` | `"CityCare Clinic"` |
+| `specialty_of(doctor)` | canonical specialty or `None` |
+| `directory(doctor=, specialty=, service=)` | `[{name, specialty, days}]` or `[{service}]`; `[]` = not found |
+| `hours(weekday)` | `"09:00-17:00"` or `None` (closed) |
+| `check(doctor, specialty, date, time)` | `Availability(available, doctor, specialty, reason, alternatives=[{doctor,date,time}])`; `doctor=None` means any doctor of `specialty` |
+| `book(doctor, date, time, session_id, service=)` | booking reference like `CC-1001`; raise `SlotTaken` if no longer free |
+| `cancel(booking_id)` | `bool` |
+
+`reason` values: `already_booked`, `doctor_not_working`, `clinic_closed`, `outside_hours`, `no_doctor_for_specialty`.
