@@ -5,8 +5,8 @@ to the GitHub repository; the module guides explain each file in detail.
 
 | Member | Module | Code | Guide | Tests |
 |---|---|---|---|---|
-| Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 files, 123 tests |
-| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 45 tests |
+| Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 test files |
+| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 61 tests |
 | Member 3 | Backend | not yet in the repository (a stub stands in) | — | — |
 | Member 4 | UI, API integration, evaluation | not yet in the repository | — | — |
 
@@ -49,11 +49,12 @@ Remembers the conversation, decides the next step, and drives the booking to com
 - **Input guardrails:** past dates, unknown doctors and invalid values are rejected without losing the rest of the message.
 - **Availability handling:** checks the doctor's working day as soon as the date is known, offers up to three alternatives when a slot is taken, lets the user pick one ("the second one"), and re-checks if the slot is taken at the moment of booking.
 - **Natural time answers:** "morning 10" becomes 10:00 AM; "afternoon" lists the free afternoon slots.
+- **Cancelling:** "cancel my appointment" reads the booking back and cancels only after a yes; with several bookings it asks which, and a reference, date or doctor narrows the choice. "Never mind" or "stop" during a booking abandons it, and abandoning a reschedule keeps the original booking.
 - **Patient details:** asks for the patient's name and a 10-digit mobile number only after the slot is confirmed free, validates both, keeps them for later bookings, and masks the number (`******3210`) everywhere it is shown.
 - **Safety and robustness:** an emergency ends any booking in progress; a crash in any stage still returns a polite reply without corrupting the saved state.
 - **Backend interface and stub:** the contract the real backend must implement, with a working stub so the full conversation runs today.
 - **Chat CLI:** `scripts/chat.py`, with a fully offline mode and a debug view showing intent, action, state and latency for each turn.
-- **Shared contract additions:** two reply actions (`ask_what_to_change`, `suggest_times`) and patient prompts in the reply templates.
+- **Shared contract additions:** eight reply actions (`ask_what_to_change`, `suggest_times` and six for cancelling) and patient prompts in the reply templates.
 
 **Commits**
 | Commit | Change |
@@ -74,5 +75,9 @@ Remembers the conversation, decides the next step, and drives the booking to com
 | [9252f0a](https://github.com/satwinder0867/conv_ai_phase1/commit/9252f0a) | Collect and validate patient name and phone |
 | [de3da27](https://github.com/satwinder0867/conv_ai_phase1/commit/de3da27) | Phone masking in the chat CLI state view |
 | [dc7fb9d](https://github.com/satwinder0867/conv_ai_phase1/commit/dc7fb9d) | Tests for patient detail collection, validation and masking |
+| [1602803](https://github.com/satwinder0867/conv_ai_phase1/commit/1602803) | Cancellation actions with reply templates and LLM guidance |
+| [6188a9d](https://github.com/satwinder0867/conv_ai_phase1/commit/6188a9d) | Cancellation phases and booking status in dialogue state |
+| [9d456f5](https://github.com/satwinder0867/conv_ai_phase1/commit/9d456f5) | Cancel booking flow with confirmation and stop-booking handling |
+| [6255b12](https://github.com/satwinder0867/conv_ai_phase1/commit/6255b12) | Tests for cancelling bookings and abandoning a booking in progress |
 
 The full history is in `git log --author="Sumanth T P"` and `git log --author="Satwinder Singh"`.

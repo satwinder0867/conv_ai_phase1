@@ -31,12 +31,14 @@ All data is synthetic.
 | Booking over several turns | "Book a cardiologist" → "Wednesday" → "3pm" | Asks for each missing detail, then the patient's name and mobile number, and reads the booking back |
 | Corrections | "Actually make it Friday" | Changes only the date, keeps everything else, and re-checks availability |
 | Unavailable slots | "Book Dr Rao on Friday at 10am" | Offers up to three free alternatives; "the second one" picks one |
+| Cancelling | "Cancel my appointment" | Reads the booking back with its reference and cancels only after a yes; asks which one if there are several |
 
 It also:
 - rejects past dates, unknown doctors, invalid names and invalid phone numbers without losing the rest of the message;
 - checks the doctor's working day as soon as a date is given;
 - understands "morning 10" as 10:00 AM, and answers "afternoon" with the free afternoon slots;
 - reschedules an existing booking when the user corrects it after booking;
+- stops a booking in progress on "never mind" or "stop", without booking anything;
 - redirects emergencies ("I have chest pain") to the emergency number at once;
 - declines medical advice and off-topic questions politely.
 
@@ -61,6 +63,12 @@ bot> Your appointment is booked: ... Your booking reference is CC-1001.
 you> actually make it 11am
 bot> Updated. Now: Dr. Anita Rao on Friday, 11 December 2026 at 11:00 AM, for Priya Sharma
      (mobile ******3210). Is that right?
+you> yes
+bot> Your appointment is booked: ... Your booking reference is CC-1002.
+you> cancel my appointment
+bot> Cancel your appointment: Dr. Anita Rao on Friday, 11 December 2026 at 11:00 AM (ref CC-1002)? (yes/no)
+you> yes
+bot> Your appointment is cancelled: Dr. Anita Rao on Friday, 11 December 2026 at 11:00 AM (ref CC-1002).
 ```
 
 ## Architecture
@@ -164,7 +172,7 @@ python -m pytest -q
 
 | Test file | Covers |
 |---|---|
-| `tests/test_dialogue.py` | The five use cases end to end, corrections, rescheduling, alternatives, patient details, emergencies, invalid input, crashes, SQLite memory |
+| `tests/test_dialogue.py` | The five use cases end to end, corrections, rescheduling, cancelling, alternatives, patient details, emergencies, invalid input, crashes, SQLite memory |
 | `tests/test_rules_and_validate.py`, `tests/test_preprocess_dates.py` | Rule-based intent and slot extraction, date and time parsing, validation |
 | `tests/test_hybrid_and_render.py` | Rules/LLM routing, LLM failure fallback, grounded rendering |
 | `tests/test_client_and_config.py` | LLM client and settings |
@@ -220,7 +228,7 @@ All settings come from `.env` (see `.env.example`):
 | Member | Module | Details |
 |---|---|---|
 | **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/satwinder_module_guide.md) |
-| **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/sumanth_module_guide.md) |
+| **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, cancelling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/sumanth_module_guide.md) |
 | Member 3 | Backend: business logic, database, retrieval | In progress; a stub backend stands in |
 | Member 4 | UI, API integration and evaluation | In progress |
 
@@ -229,7 +237,7 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 ## Known limitations
 
 - The backend is a stub: availability is synthetic and bookings are lost on restart.
-- There is no "cancel my booking" request yet; a correction after booking reschedules it.
+- Only bookings made in the current conversation can be cancelled; there is no lookup by phone number yet.
 - Vague answers like "the later one" need the LLM; in rules-only mode the assistant asks the user to rephrase.
 - Only Indian mobile numbers are accepted, and patient names are not checked against any record.
 - No web UI yet; the assistant runs in the terminal.
