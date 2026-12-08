@@ -1,23 +1,9 @@
-"""Dialogue policy: given the state and this turn's parse, decide what to do next.
-
-This is the "brain" between understanding and speaking. It
-  * merges the NLU's per-turn slot delta into the booking in progress (memory),
-  * finds what is still missing and asks for it (slot filling),
-  * applies corrections over earlier values (corrections),
-  * rejects invalid input before it reaches the backend (guardrails),
-  * calls the backend to check availability and book (tool calling),
-and returns an `Action` + `facts`. It never writes reply text: the renderer
-(Member 1) phrases the action using only the facts.
-
-The policy is deterministic Python - no model call - so every decision can be
-unit-tested and explained.
-"""
 from __future__ import annotations
 
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Optional
 
 from clinic_assistant.dialogue.backend import ClinicBackend, SlotTaken
@@ -29,8 +15,6 @@ from clinic_assistant.schemas import Action, Intent, ParseResult, Slots
 
 log = logging.getLogger(__name__)
 
-# NLU warnings that make the user's input unusable for a booking. Value = the slot
-# we should ask for again.
 BLOCKING_WARNINGS = {
     "unknown_doctor": "doctor",
     "unknown_specialty": "doctor",
@@ -40,7 +24,6 @@ BLOCKING_WARNINGS = {
     "invalid_date": "date",
     "invalid_time": "time",
 }
-# Picking an offered alternative by position: "the first one", "option 2", "3".
 _ORDINALS = [
     (re.compile(r"\b(first|1st|option 1|earliest)\b|^\s*1\s*$", re.I), 0),
     (re.compile(r"\b(second|2nd|option 2)\b|^\s*2\s*$", re.I), 1),
@@ -49,11 +32,55 @@ _ORDINALS = [
 ]
 
 
+PERIODS = {
+    "morning": (0, 12 * 60),
+    "afternoon": (12 * 60, 17 * 60),
+    "evening": (15 * 60, 24 * 60),
+    "anytime": (0, 24 * 60),
+}
+_PERIOD_RE = re.compile(r"\b(morning|forenoon|afternoon|evening|any ?time|whenever)\b", re.I)
+_BARE_HOUR = re.compile(r"(?<![\d:])\b(\d{1,2})\b(?![:\d])")
+SLOT_STEP = 30
+MAX_SUGGESTIONS = 3
+DAY_SEARCH = 21
+
+
+def _period(text: str) -> Optional[str]:
+    m = _PERIOD_RE.search(text)
+    if not m:
+        return None
+    word = m.group(1).lower().replace(" ", "")
+    return {"forenoon": "morning", "whenever": "anytime"}.get(word, word)
+
+
+def _bare_hour(text: str) -> Optional[str]:
+    m = _BARE_HOUR.search(text)
+    if not m:
+        return None
+    h = int(m.group(1))
+    period = _period(text)
+    if h > 23 or h == 0:
+        return None
+    if h > 12:
+        pass
+    elif period == "morning":
+        h = h % 12
+    elif period in ("afternoon", "evening"):
+        h = h if h == 12 else h + 12
+    elif 1 <= h <= 7:
+        h += 12
+    return f"{h:02d}:00"
+
+
+def _mins(hhmm: str) -> int:
+    return int(hhmm[:2]) * 60 + int(hhmm[3:])
+
+
 @dataclass
 class Decision:
     action: Action
     facts: dict[str, Any] = field(default_factory=dict)
-    notes: list[str] = field(default_factory=list)   # why - shown in debug / eval logs
+    notes: list[str] = field(default_factory=list)
 
 
 def _blocking_problem(warnings: list[str]) -> Optional[tuple[str, str]]:
@@ -78,18 +105,15 @@ class DialoguePolicy:
     def __init__(self, backend: ClinicBackend):
         self.backend = backend
 
-    # ================================================================ entry
     def decide(self, state: DialogueState, parse: ParseResult, today: date,
                text: str = "") -> Decision:
         text = text or parse.raw_text
         intent = parse.intent
 
-        # 1. Safety: an emergency abandons whatever we were doing.
         if intent == Intent.EMERGENCY:
             state.reset_flow()
             return Decision(Action.EMERGENCY_REDIRECT, {}, ["emergency"])
 
-        # 2. Choosing among offered alternatives by position ("the second one").
         if state.phase == Phase.CHOOSING_ALTERNATIVE and intent in (Intent.UNKNOWN, Intent.CONFIRM):
             idx = _ordinal(text, len(state.alternatives))
             if idx is None and intent == Intent.CONFIRM and len(state.alternatives) == 1:
@@ -97,16 +121,16 @@ class DialoguePolicy:
             if idx is not None:
                 return self._choose(state, idx)
 
-        # 3. The NLU could not parse it. If we just asked for a date/time, try to
-        #    read the answer as exactly that (expected-slot biasing), else clarify.
         if parse.needs_clarification or intent == Intent.UNKNOWN:
             recovered = self._recover_slot_answer(state, text, today)
+            if recovered is None and _period(text) and self._wants_time(state):
+                state.clarify_streak = 0
+                return self._period_answer(state, _period(text))
             if recovered is None:
                 state.clarify_streak += 1
                 return Decision(Action.CLARIFY, {},
                                 [f"clarify:{parse.clarification_reason or 'unknown_intent'}"])
             slots, warnings = recovered
-            # During a read-back a bare "10:30" is a correction; otherwise a slot answer.
             correction = state.phase in (Phase.AWAITING_CONFIRMATION, Phase.BOOKED)
             parse = parse.model_copy(update={
                 "intent": Intent.MODIFY_BOOKING if correction else Intent.BOOK_APPOINTMENT,
@@ -117,7 +141,6 @@ class DialoguePolicy:
             return d
         state.clarify_streak = 0
 
-        # 4. Dispatch on intent.
         if intent == Intent.GREETING:
             return Decision(Action.GREET, {"clinic_name": self.backend.clinic_name()})
         if intent == Intent.OUT_OF_SCOPE:
@@ -131,10 +154,12 @@ class DialoguePolicy:
         if intent == Intent.DENY:
             return self._deny(state)
         if intent in (Intent.BOOK_APPOINTMENT, Intent.MODIFY_BOOKING):
+            if not parse.slots.time and not parse.slots.date and _period(text) \
+                    and self._wants_time(state):
+                return self._period_answer(state, _period(text))
             return self._task(state, parse, correction=intent == Intent.MODIFY_BOOKING)
         return Decision(Action.CLARIFY, {}, [f"unhandled_intent:{intent.value}"])
 
-    # ======================================================= information
     def _hours(self, parse: ParseResult, today: date) -> Decision:
         s = parse.slots
         if s.weekday:
@@ -154,12 +179,10 @@ class DialoguePolicy:
         entries = self.backend.directory(doctor=s.doctor, specialty=s.specialty, service=s.service)
         return Decision(Action.ANSWER_DIRECTORY, {"entries": entries, "not_found": not entries})
 
-    # ========================================================== booking
     def _task(self, state: DialogueState, parse: ParseResult, correction: bool) -> Decision:
         notes: list[str] = []
         delta = parse.slots.model_copy()
 
-        # A correction after a confirmed booking = reschedule that booking.
         if state.phase == Phase.BOOKED:
             booked = state.active_booking()
             if correction and booked:
@@ -172,16 +195,14 @@ class DialoguePolicy:
             else:
                 state.reset_flow()
                 notes.append("new_booking")
-        # "Actually Friday" with nothing in progress is simply a booking request.
         if correction and state.slots.is_empty():
             correction = False
 
-        # Guardrails: never merge a value the NLU flagged as unusable.
         problem = _blocking_problem(parse.warnings)
         if problem and problem[0] in ("date_in_past", "date_too_far"):
             delta.date = None
         if any(w.startswith("doctor_specialty_mismatch") for w in parse.warnings):
-            delta.specialty = None          # the named doctor wins; read-back shows theirs
+            delta.specialty = None
             notes.append("doctor_specialty_mismatch:doctor_kept")
 
         changed = self._merge(state, delta)
@@ -196,16 +217,15 @@ class DialoguePolicy:
             return Decision(Action.INVALID_INPUT, {"problem": kind, "detail": detail}, notes)
 
         if correction and not changed:
-            if not delta.filled():          # "change it" - change what?
+            if not delta.filled():
                 return Decision(Action.ASK_WHAT_TO_CHANGE, self._change_facts(state), notes)
-            correction = False              # restated the same value: just continue
+            correction = False
 
         d = self._advance(state, changed if correction else None)
         d.notes[:0] = notes + ([f"changed:{','.join(changed)}"] if changed else [])
         return d
 
     def _merge(self, state: DialogueState, delta: Slots) -> dict[str, Any]:
-        """Overlay this turn's values on the booking in progress. Returns what changed."""
         s = state.slots
         changed: dict[str, Any] = {}
         for f in BOOKING_FIELDS:
@@ -217,17 +237,20 @@ class DialoguePolicy:
             state.auto_doctor = False
             spec = self.backend.specialty_of(delta.doctor)
             if spec:
-                s.specialty = spec          # keep doctor and specialty consistent
+                s.specialty = spec
         elif delta.specialty and s.doctor and self.backend.specialty_of(s.doctor) != delta.specialty:
-            s.doctor = None                 # new specialty: the old doctor no longer fits
+            s.doctor = None
             state.auto_doctor = False
             changed["doctor"] = None
         return changed
 
     def _advance(self, state: DialogueState, changed: Optional[dict] = None) -> Decision:
-        """Move the booking forward as far as the current slots allow."""
         s = state.slots
         missing = s.missing()
+        if s.date and (s.doctor or s.specialty):
+            day = self._day_unavailable(state)
+            if day is not None:
+                return day
         if missing:
             state.phase = Phase.COLLECTING
             state.pending_slot = missing[0]
@@ -237,7 +260,6 @@ class DialoguePolicy:
                             [f"missing:{','.join(missing)}"])
 
         state.pending_slot = None
-        # A doctor we picked for a specialty request is not a user constraint.
         doctor = None if state.auto_doctor else s.doctor
         avail = self.backend.check(doctor, s.specialty, s.date, s.time)
         if avail.available:
@@ -269,9 +291,13 @@ class DialoguePolicy:
     def _choose(self, state: DialogueState, idx: int) -> Decision:
         alt = state.alternatives[idx]
         s = state.slots
-        s.doctor, s.date, s.time = alt["doctor"], alt["date"], alt["time"]
-        s.specialty = self.backend.specialty_of(alt["doctor"]) or s.specialty
-        state.auto_doctor = False
+        s.date = alt["date"]
+        if alt.get("time"):
+            s.time = alt["time"]
+        if alt.get("doctor"):
+            s.doctor = alt["doctor"]
+            s.specialty = self.backend.specialty_of(alt["doctor"]) or s.specialty
+            state.auto_doctor = False
         d = self._advance(state)
         d.notes.insert(0, f"chose_alternative:{idx + 1}")
         return d
@@ -283,7 +309,7 @@ class DialoguePolicy:
                 booking_id = self.backend.book(s.doctor, s.date, s.time, state.session_id,
                                                service=s.service)
             except SlotTaken:
-                d = self._advance(state)        # re-check: offers alternatives
+                d = self._advance(state)
                 d.notes.insert(0, "slot_taken_at_booking")
                 return d
             facts = {"doctor": s.doctor, "specialty": s.specialty, "date": s.date,
@@ -303,11 +329,11 @@ class DialoguePolicy:
             state.phase = Phase.BOOKED
             return Decision(Action.BOOKING_CONFIRMED, facts, notes)
 
-        if state.phase == Phase.CHOOSING_ALTERNATIVE:   # "yes" to "which one?" - ask again
+        if state.phase == Phase.CHOOSING_ALTERNATIVE:
             return Decision(Action.OFFER_ALTERNATIVES,
                             {"requested": state.slots.public(),
                              "alternatives": state.alternatives}, ["yes_without_choice"])
-        if state.phase == Phase.COLLECTING:             # "ok" while we wait for a slot
+        if state.phase == Phase.COLLECTING:
             return self._advance(state)
         return Decision(Action.CLARIFY, {}, ["confirm_with_nothing_pending"])
 
@@ -320,24 +346,119 @@ class DialoguePolicy:
             return Decision(Action.ASK_WHAT_TO_CHANGE, self._change_facts(state), ["declined"])
         return Decision(Action.CLARIFY, {}, ["deny_with_nothing_pending"])
 
+    def _working_days(self, state: DialogueState) -> set[str]:
+        s = state.slots
+        if s.doctor and not state.auto_doctor:
+            entries = self.backend.directory(doctor=s.doctor)
+        else:
+            entries = self.backend.directory(specialty=s.specialty)
+        days = {d for e in entries for d in e.get("days", [])}
+        return days or set(dates.WEEKDAYS)
+
+    def _day_unavailable(self, state: DialogueState) -> Optional[Decision]:
+        s = state.slots
+        day = date.fromisoformat(s.date)
+        days = self._working_days(state)
+        if self.backend.hours(dates.WEEKDAYS[day.weekday()]) and \
+                dates.WEEKDAYS[day.weekday()] in days:
+            return None
+        reason = "clinic_closed" if not self.backend.hours(dates.WEEKDAYS[day.weekday()]) \
+            else "doctor_not_working"
+        doctor = None if state.auto_doctor else s.doctor
+        alts: list[dict[str, Any]] = []
+        for i in range(1, DAY_SEARCH + 1):
+            d = day + timedelta(days=i)
+            wd = dates.WEEKDAYS[d.weekday()]
+            if self.backend.hours(wd) and wd in days:
+                alt = {"doctor": doctor, "specialty": s.specialty, "date": d.isoformat()}
+                if s.time:
+                    alt["time"] = s.time
+                alts.append(alt)
+                if len(alts) >= MAX_SUGGESTIONS:
+                    break
+        requested = {k: v for k, v in s.public().items() if v}
+        state.pending_slot = None
+        if not alts:
+            state.phase = Phase.COLLECTING
+            state.pending_slot = "date"
+            return Decision(Action.SLOT_UNAVAILABLE,
+                            {"requested": requested, "alternatives": [], "reason": reason},
+                            [f"day_unavailable:{reason}"])
+        state.phase = Phase.CHOOSING_ALTERNATIVE
+        state.alternatives = alts
+        return Decision(Action.OFFER_ALTERNATIVES,
+                        {"requested": requested, "alternatives": alts, "reason": reason},
+                        [f"day_unavailable:{reason}"])
+
+    @staticmethod
+    def _wants_time(state: DialogueState) -> bool:
+        if state.pending_slot == "time":
+            return True
+        return state.phase == Phase.CHOOSING_ALTERNATIVE and bool(state.alternatives) \
+            and not any(a.get("time") for a in state.alternatives)
+
+    def _period_answer(self, state: DialogueState, period: str) -> Decision:
+        notes = ["period_answer"]
+        if state.phase == Phase.CHOOSING_ALTERNATIVE and state.alternatives:
+            alt = state.alternatives[0]
+            state.slots.date = alt["date"]
+            if alt.get("doctor"):
+                state.slots.doctor = alt["doctor"]
+            notes.append("took_first_offered_day")
+        d = self._suggest_times(state, period)
+        d.notes[:0] = notes
+        return d
+
+    def _suggest_times(self, state: DialogueState, period: str) -> Decision:
+        s = state.slots
+        if not (s.date and (s.doctor or s.specialty)):
+            return self._advance(state)
+        hours = self.backend.hours(dates.WEEKDAYS[date.fromisoformat(s.date).weekday()])
+        if not hours:
+            return self._advance(state)
+        open_, close = (_mins(x) for x in hours.split("-"))
+        lo, hi = PERIODS[period]
+        start, end = max(open_, lo), min(close, hi)
+        doctor = None if state.auto_doctor else s.doctor
+        options: list[dict[str, Any]] = []
+        t = start + (-start) % SLOT_STEP
+        while t + SLOT_STEP <= end and len(options) < MAX_SUGGESTIONS:
+            hhmm = f"{t // 60:02d}:{t % 60:02d}"
+            a = self.backend.check(doctor, s.specialty, s.date, hhmm)
+            if a.available:
+                options.append({"doctor": a.doctor, "date": s.date, "time": hhmm})
+            t += SLOT_STEP
+        have = {k: v for k, v in s.public().items() if v}
+        if not options:
+            state.phase = Phase.COLLECTING
+            state.pending_slot = "time"
+            return Decision(Action.SLOT_UNAVAILABLE,
+                            {"requested": have, "alternatives": [],
+                             "reason": f"no_free_{period}_slots"}, [f"no_free_{period}_slots"])
+        state.phase = Phase.CHOOSING_ALTERNATIVE
+        state.pending_slot = None
+        state.alternatives = options
+        return Decision(Action.SUGGEST_TIMES,
+                        {"period": period, "have": have, "options": options},
+                        [f"suggested:{len(options)}"])
+
     @staticmethod
     def _change_facts(state: DialogueState) -> dict[str, Any]:
         cur = {k: v for k, v in state.slots.public().items() if v}
         return {"current": cur, "rescheduling": bool(state.reschedule_of)}
 
-    # ============================================================ helpers
     @staticmethod
     def _recover_slot_answer(state: DialogueState, text: str,
                              today: date) -> Optional[tuple[Slots, list[str]]]:
-        """Expected-slot biasing. While a booking is in progress, a message the NLU
-        could not classify (e.g. a bare '10:30' or '2026-12-01') is read as the
-        date/time we are waiting for, if it is one. Returns (slots, warnings)."""
         if state.phase not in (Phase.COLLECTING, Phase.CHOOSING_ALTERNATIVE,
                                Phase.AWAITING_CONFIRMATION):
             return None
         t = text.lower()
         time = dates.resolve_time(t)
         d = dates.resolve_date(t, today)
+        if time is None and d is None and (state.pending_slot == "time"
+                                           or state.phase == Phase.AWAITING_CONFIRMATION):
+            time = _bare_hour(t)
         if time is None and d is None:
             return None
         warnings = []
