@@ -43,7 +43,8 @@ class ClinicBackend(Protocol):
         ...
 
     def book(self, doctor: str, date: str, time: str, session_id: str,
-             service: Optional[str] = None) -> str:
+             service: Optional[str] = None, patient_name: Optional[str] = None,
+             phone: Optional[str] = None) -> str:
         """Reserve the slot and return a booking reference; raise SlotTaken if no longer free."""
         ...
 

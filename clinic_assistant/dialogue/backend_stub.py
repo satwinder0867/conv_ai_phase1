@@ -45,6 +45,7 @@ class DirectoryBackend:
         self._seed_busy = set(seed_busy)
         self._booked: dict[tuple[str, str, str], str] = {}
         self._bookings: dict[str, tuple[str, str, str]] = {}
+        self._patients: dict[str, tuple[Optional[str], Optional[str]]] = {}
         self._ids = itertools.count(1001)
 
     def clinic_name(self) -> str:
@@ -144,13 +145,15 @@ class DirectoryBackend:
                 out.append(found)
         return out[:MAX_ALTERNATIVES]
 
-    def book(self, doctor, date, time, session_id, service=None) -> str:
+    def book(self, doctor, date, time, session_id, service=None, patient_name=None,
+             phone=None) -> str:
         """Reserve the slot and return a reference; raises SlotTaken if it is no longer free."""
         if doctor not in self._doctors or self._free(doctor, date, time) is not None:
             raise SlotTaken(f"{doctor} {date} {time}")
         booking_id = f"CC-{next(self._ids)}"
         self._booked[(doctor, date, time)] = booking_id
         self._bookings[booking_id] = (doctor, date, time)
+        self._patients[booking_id] = (patient_name, phone)
         return booking_id
 
     def cancel(self, booking_id: str) -> bool:
@@ -159,4 +162,5 @@ class DirectoryBackend:
         if key is None:
             return False
         self._booked.pop(key, None)
+        self._patients.pop(booking_id, None)
         return True

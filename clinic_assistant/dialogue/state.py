@@ -11,6 +11,14 @@ from clinic_assistant.schemas import Action, ConversationContext, Intent, Slots,
 
 MAX_HISTORY = 20
 BOOKING_FIELDS = ("doctor", "specialty", "service", "date", "time")
+PATIENT_FIELDS = ("patient_name", "phone")
+
+
+def mask_phone(phone: Optional[str]) -> Optional[str]:
+    """Hide all but the last four digits, e.g. '******3210'."""
+    if not phone:
+        return phone
+    return "*" * (len(phone) - 4) + phone[-4:]
 
 
 class Phase(str, Enum):
@@ -31,9 +39,11 @@ class BookingSlots(BaseModel):
     service: Optional[str] = None
     date: Optional[str] = None
     time: Optional[str] = None
+    patient_name: Optional[str] = None
+    phone: Optional[str] = None
 
     def missing(self) -> list[str]:
-        """Required slots still empty, in the order they should be asked for."""
+        """Appointment slots still empty, in the order they should be asked for."""
         out = []
         if not (self.doctor or self.specialty):
             out.append("doctor")
@@ -43,21 +53,29 @@ class BookingSlots(BaseModel):
             out.append("time")
         return out
 
+    def missing_patient(self) -> list[str]:
+        """Patient details still empty; asked only once the slot is known to be free."""
+        return [f for f in PATIENT_FIELDS if not getattr(self, f)]
+
     def is_empty(self) -> bool:
-        """True when no booking detail has been collected yet."""
+        """True when no appointment detail has been collected yet."""
         return not any(getattr(self, f) for f in BOOKING_FIELDS)
 
     def public(self) -> dict[str, Any]:
-        """Slots in the shape the renderer's `facts` expect."""
+        """Slots in the shape the renderer's `facts` expect; the phone number is masked."""
         d = {"doctor": self.doctor, "specialty": self.specialty,
              "date": self.date, "time": self.time}
         if self.service:
             d["service"] = self.service
+        if self.patient_name:
+            d["patient_name"] = self.patient_name
+        if self.phone:
+            d["phone"] = mask_phone(self.phone)
         return d
 
     def as_slots(self) -> Slots:
-        """Convert to the NLU contract type."""
-        return Slots(**self.model_dump())
+        """Convert to the NLU contract type (patient details are not shared with the NLU)."""
+        return Slots(**self.model_dump(include=set(BOOKING_FIELDS)))
 
 
 class Booking(BaseModel):
@@ -69,6 +87,8 @@ class Booking(BaseModel):
     service: Optional[str] = None
     date: str
     time: str
+    patient_name: Optional[str] = None
+    phone: Optional[str] = None
     status: str = "confirmed"
 
 
@@ -126,13 +146,22 @@ class DialogueState(BaseModel):
         return None
 
     def reset_flow(self) -> None:
-        """Abandon the booking in progress; history and past bookings are kept."""
+        """Abandon the booking in progress. History, past bookings and the patient's
+        name and phone are kept, so a second booking does not ask for them again."""
         self.phase = Phase.IDLE
-        self.slots = BookingSlots()
+        self.slots = BookingSlots(patient_name=self.slots.patient_name, phone=self.slots.phone)
         self.pending_slot = None
         self.auto_doctor = False
         self.alternatives = []
         self.reschedule_of = None
+
+    def redacted(self) -> dict[str, Any]:
+        """State as a dict with phone numbers masked, for display and debugging."""
+        d = self.model_dump(exclude={"history"})
+        d["slots"]["phone"] = mask_phone(d["slots"]["phone"])
+        for b in d["bookings"]:
+            b["phone"] = mask_phone(b["phone"])
+        return d
 
     def touch(self) -> None:
         """Stamp the last-update time (UTC)."""
