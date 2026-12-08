@@ -219,8 +219,8 @@ All settings come from `.env` (see `.env.example`):
 
 | Member | Module | Details |
 |---|---|---|
-| **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/member1_module_guide.md) |
-| **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/member2_module_guide.md) |
+| **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/satwinder_module_guide.md) |
+| **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/sumanth_module_guide.md) |
 | Member 3 | Backend: business logic, database, retrieval | In progress; a stub backend stands in |
 | Member 4 | UI, API integration and evaluation | In progress |
 
@@ -239,7 +239,7 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 | Document | Contents |
 |---|---|
 | [docs/interfaces.md](docs/interfaces.md) | Contracts between the NLU, dialogue manager, renderer, backend and UI |
-| [docs/member1_module_guide.md](docs/member1_module_guide.md) | NLU and LLM integration, file by file |
-| [docs/member2_module_guide.md](docs/member2_module_guide.md) | Dialogue management, file by file |
+| [docs/satwinder_module_guide.md](docs/satwinder_module_guide.md) | NLU and LLM integration, file by file |
+| [docs/sumanth_module_guide.md](docs/sumanth_module_guide.md) | Dialogue management, file by file |
 | [docs/contributions.md](docs/contributions.md) | Who built what, with commits |
 | [docs/screenshots/](docs/screenshots/) | Prayogshala runs |

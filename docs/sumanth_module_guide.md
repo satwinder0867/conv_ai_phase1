@@ -1,4 +1,4 @@
-# Member 2 module guide: dialogue management
+# Sumanth T P module guide (Member 2): dialogue management
 
 Read it once from start to finish. After that, use it to look things up while explaining the code in the viva or video.
 

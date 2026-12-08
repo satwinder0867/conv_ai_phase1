@@ -5,8 +5,8 @@ to the GitHub repository; the module guides explain each file in detail.
 
 | Member | Module | Code | Guide | Tests |
 |---|---|---|---|---|
-| Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [member1_module_guide.md](member1_module_guide.md) | 4 files, 123 tests |
-| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [member2_module_guide.md](member2_module_guide.md) | `tests/test_dialogue.py`, 45 tests |
+| Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 files, 123 tests |
+| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 45 tests |
 | Member 3 | Backend | not yet in the repository (a stub stands in) | — | — |
 | Member 4 | UI, API integration, evaluation | not yet in the repository | — | — |
 

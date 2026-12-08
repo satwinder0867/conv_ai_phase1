@@ -1,4 +1,4 @@
-# Member 1 module guide — NLP and LLM integration
+# Satwinder Singh module guide (Member 1) — NLP and LLM integration
 
 Read this top to bottom once; afterwards use it as a lookup when explaining code in the viva/video.
 
