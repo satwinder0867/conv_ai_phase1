@@ -1,3 +1,4 @@
+"""Per-session dialogue state: the merged booking, the conversation phase and history."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -13,6 +14,8 @@ BOOKING_FIELDS = ("doctor", "specialty", "service", "date", "time")
 
 
 class Phase(str, Enum):
+    """Where the booking flow currently stands."""
+
     IDLE = "idle"
     COLLECTING = "collecting"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
@@ -21,6 +24,8 @@ class Phase(str, Enum):
 
 
 class BookingSlots(BaseModel):
+    """Booking details accumulated across turns (unlike `Slots`, which is one turn's delta)."""
+
     doctor: Optional[str] = None
     specialty: Optional[str] = None
     service: Optional[str] = None
@@ -28,6 +33,7 @@ class BookingSlots(BaseModel):
     time: Optional[str] = None
 
     def missing(self) -> list[str]:
+        """Required slots still empty, in the order they should be asked for."""
         out = []
         if not (self.doctor or self.specialty):
             out.append("doctor")
@@ -38,9 +44,11 @@ class BookingSlots(BaseModel):
         return out
 
     def is_empty(self) -> bool:
+        """True when no booking detail has been collected yet."""
         return not any(getattr(self, f) for f in BOOKING_FIELDS)
 
     def public(self) -> dict[str, Any]:
+        """Slots in the shape the renderer's `facts` expect."""
         d = {"doctor": self.doctor, "specialty": self.specialty,
              "date": self.date, "time": self.time}
         if self.service:
@@ -48,10 +56,13 @@ class BookingSlots(BaseModel):
         return d
 
     def as_slots(self) -> Slots:
+        """Convert to the NLU contract type."""
         return Slots(**self.model_dump())
 
 
 class Booking(BaseModel):
+    """A booking made in this session; `status` becomes "cancelled" when rescheduled."""
+
     booking_id: str
     doctor: str
     specialty: Optional[str] = None
@@ -62,10 +73,14 @@ class Booking(BaseModel):
 
 
 class DialogueState(BaseModel):
+    """Everything remembered about one conversation. Serialised as JSON by the session store."""
+
     session_id: str
     phase: Phase = Phase.IDLE
     slots: BookingSlots = Field(default_factory=BookingSlots)
     pending_slot: Optional[str] = None
+    # True when the backend chose the doctor for a specialty request, so a later
+    # change may move the booking to another doctor of the same specialty.
     auto_doctor: bool = False
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
     reschedule_of: Optional[str] = None
@@ -78,6 +93,7 @@ class DialogueState(BaseModel):
     updated_at: str = ""
 
     def pending_action(self) -> Optional[str]:
+        """What the assistant is waiting for, encoded as the NLU contract expects."""
         if self.phase == Phase.AWAITING_CONFIRMATION:
             return "awaiting_confirmation"
         if self.phase == Phase.CHOOSING_ALTERNATIVE:
@@ -87,6 +103,7 @@ class DialogueState(BaseModel):
         return None
 
     def to_context(self, today: Optional[str]) -> ConversationContext:
+        """Read-only view of the state passed to the NLU for context-dependent parsing."""
         return ConversationContext(
             history=list(self.history),
             current_slots=self.slots.as_slots(),
@@ -96,17 +113,20 @@ class DialogueState(BaseModel):
         )
 
     def add_turn(self, role: str, text: str) -> None:
+        """Append a turn, keeping only the last MAX_HISTORY turns."""
         self.history.append(Turn(role=role, text=text))
         if len(self.history) > MAX_HISTORY:
             self.history = self.history[-MAX_HISTORY:]
 
     def active_booking(self) -> Optional[Booking]:
+        """Most recent booking that has not been cancelled."""
         for b in reversed(self.bookings):
             if b.status == "confirmed":
                 return b
         return None
 
     def reset_flow(self) -> None:
+        """Abandon the booking in progress; history and past bookings are kept."""
         self.phase = Phase.IDLE
         self.slots = BookingSlots()
         self.pending_slot = None
@@ -115,4 +135,5 @@ class DialogueState(BaseModel):
         self.reschedule_of = None
 
     def touch(self) -> None:
+        """Stamp the last-update time (UTC)."""
         self.updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
