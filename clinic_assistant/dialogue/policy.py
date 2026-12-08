@@ -88,6 +88,9 @@ _NAME_PREFIX = re.compile(
     re.I)
 _NAME_CUE = re.compile(r"\b(?:my|patient'?s?)\s+(?:full\s+)?name\s+is\s+(.+)", re.I)
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .'-]{1,49}$")
+_CANCEL_RE = re.compile(r"\b(cancel|call off)\b", re.I)
+_ABANDON_RE = re.compile(r"^\s*(cancel|stop|never ?mind|forget (it|about it)|leave it|quit)\b", re.I)
+_REF_RE = re.compile(r"\bcc-?(\d{3,})\b", re.I)
 _NOT_A_NAME = re.compile(r"^(dr\.?|doctor)\b|\b(book|appointment|tomorrow|today|yes|no)\b", re.I)
 
 
@@ -156,7 +159,13 @@ class DialoguePolicy:
         # Safety first: an emergency ends any flow in progress.
         if intent == Intent.EMERGENCY:
             state.reset_flow()
+            state.settle()
             return Decision(Action.EMERGENCY_REDIRECT, {}, ["emergency"])
+
+        cancel = self._cancellation(state, parse, text, today)
+        if cancel is not None:
+            state.clarify_streak = 0
+            return cancel
 
         patient = self._patient_details(state, parse, text)
         if patient is not None:
@@ -390,9 +399,9 @@ class DialoguePolicy:
             notes = [f"booked:{booking_id}"]
             if state.reschedule_of:
                 self.backend.cancel(state.reschedule_of)
-                for b in state.bookings:
-                    if b.booking_id == state.reschedule_of:
-                        b.status = "cancelled"
+                old = state.find_booking(state.reschedule_of)
+                if old:
+                    old.status = "rescheduled"
                 facts["rescheduled_from"] = state.reschedule_of
                 notes.append(f"cancelled:{state.reschedule_of}")
             state.bookings.append(Booking(booking_id=booking_id, doctor=s.doctor,
@@ -420,6 +429,111 @@ class DialoguePolicy:
             state.pending_slot = None
             return Decision(Action.ASK_WHAT_TO_CHANGE, self._change_facts(state), ["declined"])
         return Decision(Action.CLARIFY, {}, ["deny_with_nothing_pending"])
+
+    def _cancellation(self, state: DialogueState, parse: ParseResult, text: str,
+                      today: date) -> Optional[Decision]:
+        """Handle cancelling a confirmed booking or abandoning one in progress.
+        None when the message is not about cancelling."""
+        if state.phase == Phase.AWAITING_CANCEL_CONFIRMATION:
+            target = state.find_booking(state.cancel_target or "")
+            if target and parse.intent == Intent.CONFIRM:
+                return self._cancel_booking(state, target)
+            if target and parse.intent == Intent.DENY:
+                state.cancel_target = None
+                state.settle()
+                return Decision(Action.CANCEL_ABORTED, {"booking": target.summary()},
+                                ["cancel_aborted"])
+            state.cancel_target = None          # moved on to something else
+            state.settle()
+
+        if state.phase == Phase.CHOOSING_BOOKING:
+            options = [b for b in (state.find_booking(i) for i in state.cancel_options)
+                       if b and b.status == "confirmed"]
+            idx = _ordinal(text, len(options))
+            picked = [options[idx]] if idx is not None else \
+                self._match_bookings(options, parse, text, today)
+            if len(picked) == 1:
+                return self._ask_cancel_confirmation(state, picked[0])
+            if parse.intent == Intent.DENY:
+                state.cancel_options = []
+                state.settle()
+                return Decision(Action.CANCEL_ABORTED, {"booking": None}, ["cancel_aborted"])
+            state.cancel_options = []
+            state.settle()
+
+        if not (_CANCEL_RE.search(text) or _ABANDON_RE.search(text)):
+            return None
+        # During a booking, "cancel" / "never mind" stops that booking, unless a reference
+        # to an existing booking is given.
+        in_progress = state.phase in (Phase.COLLECTING, Phase.AWAITING_CONFIRMATION,
+                                      Phase.CHOOSING_ALTERNATIVE)
+        if in_progress and not _REF_RE.search(text):
+            rescheduling = bool(state.reschedule_of)
+            state.reset_flow()
+            state.settle()
+            return Decision(Action.FLOW_ABANDONED, {"rescheduling": rescheduling},
+                            ["flow_abandoned"])
+        if not _CANCEL_RE.search(text):
+            return None
+        return self._cancel_request(state, parse, text, today)
+
+    def _cancel_request(self, state: DialogueState, parse: ParseResult, text: str,
+                        today: date) -> Decision:
+        """Find which confirmed booking the user wants to cancel, then confirm or ask which."""
+        active = state.active_bookings()
+        ref = _REF_RE.search(text)
+        if ref:
+            booking = state.find_booking(f"CC-{ref.group(1)}")
+            candidates = [booking] if booking and booking.status == "confirmed" else []
+        else:
+            candidates = self._match_bookings(active, parse, text, today)
+        if not candidates:
+            return Decision(Action.NO_BOOKING, {}, ["no_matching_booking"])
+        if len(candidates) == 1:
+            return self._ask_cancel_confirmation(state, candidates[0])
+        state.phase = Phase.CHOOSING_BOOKING
+        state.cancel_options = [b.booking_id for b in candidates]
+        return Decision(Action.CHOOSE_BOOKING,
+                        {"bookings": [b.summary() for b in candidates]},
+                        [f"choose_booking:{len(candidates)}"])
+
+    @staticmethod
+    def _match_bookings(bookings: list[Booking], parse: ParseResult, text: str,
+                        today: date) -> list[Booking]:
+        """Narrow bookings by any date, doctor or specialty in the message; all if none given."""
+        s = parse.slots
+        day = s.date
+        if not day:
+            found = dates.resolve_date(text.lower(), today)
+            day = found.isoformat() if found else None
+        out = bookings
+        if day:
+            out = [b for b in out if b.date == day]
+        if s.doctor:
+            out = [b for b in out if b.doctor == s.doctor]
+        elif s.specialty:
+            out = [b for b in out if b.specialty == s.specialty]
+        return out
+
+    @staticmethod
+    def _ask_cancel_confirmation(state: DialogueState, booking: Booking) -> Decision:
+        """Cancelling is irreversible, so read the booking back and wait for a yes."""
+        state.phase = Phase.AWAITING_CANCEL_CONFIRMATION
+        state.cancel_target = booking.booking_id
+        state.cancel_options = []
+        return Decision(Action.CONFIRM_CANCEL, {"booking": booking.summary()},
+                        [f"confirm_cancel:{booking.booking_id}"])
+
+    def _cancel_booking(self, state: DialogueState, booking: Booking) -> Decision:
+        """Release the slot in the backend and mark the booking cancelled."""
+        state.cancel_target = None
+        if not self.backend.cancel(booking.booking_id):
+            state.settle()
+            return Decision(Action.NO_BOOKING, {}, [f"cancel_failed:{booking.booking_id}"])
+        booking.status = "cancelled"
+        state.settle()
+        return Decision(Action.BOOKING_CANCELLED, {"booking": booking.summary()},
+                        [f"cancelled:{booking.booking_id}"])
 
     def _patient_details(self, state: DialogueState, parse: ParseResult,
                          text: str) -> Optional[Decision]:
