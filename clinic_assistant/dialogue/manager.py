@@ -1,14 +1,3 @@
-"""DialogueManager: the one object the UI/API (Member 4) talks to.
-
-    reply = DialogueManager().handle("Book Dr. Rao on Friday", session_id="abc").reply
-
-One turn:
-    load state ─► NLU.parse(text, state.to_context()) ─► policy.decide(state, parse)
-       ─► Responder.render(action, facts) ─► update history ─► save state ─► TurnResult
-
-Every stage is guarded: a crash in the NLU, policy, backend or renderer still
-produces a polite reply, and a failed turn never saves a half-updated state.
-"""
 from __future__ import annotations
 
 import logging
@@ -30,9 +19,6 @@ log = logging.getLogger(__name__)
 
 
 class TurnResult(BaseModel):
-    """Everything about one turn: the reply for the user plus a trace for
-    debugging, the demo video and evaluation (Member 4)."""
-
     session_id: str
     user_text: str
     reply: str
@@ -48,7 +34,7 @@ class TurnResult(BaseModel):
     notes: list[str] = Field(default_factory=list)
     used_llm_render: bool = False
     grounded: bool = True
-    latency_ms: dict[str, float] = Field(default_factory=dict)  # nlu, policy, render, total
+    latency_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class DialogueManager:
@@ -61,10 +47,6 @@ class DialogueManager:
         settings: Optional[Settings] = None,
         today: Optional[str] = None,
     ):
-        """All collaborators are injectable so tests can use fakes.
-
-        today: ISO date to treat as "today" (tests, reproducible demos). None = real date.
-        """
         self.settings = settings or load_settings()
         if nlu is None:
             from clinic_assistant.nlu.hybrid import NLUEngine
@@ -82,7 +64,6 @@ class DialogueManager:
         self.policy = DialoguePolicy(backend)
         self.today = today
 
-    # ------------------------------------------------------------ sessions
     def get_state(self, session_id: str) -> DialogueState:
         return self.store.load(session_id) or DialogueState(session_id=session_id)
 
@@ -92,31 +73,27 @@ class DialogueManager:
     def _today(self) -> date:
         return date.fromisoformat(self.today) if self.today else date.today()
 
-    # ---------------------------------------------------------------- turn
     def handle(self, text: str, session_id: str = "default") -> TurnResult:
         t0 = time.perf_counter()
         state = self.get_state(session_id)
         today = self._today()
 
-        # 1. Understand.
         try:
             parse = self.nlu.parse(text, state.to_context(today.isoformat()))
-        except Exception:  # the NLU promises not to raise; be safe anyway
+        except Exception:
             log.exception("NLU failed")
             parse = ParseResult(needs_clarification=True, clarification_reason="nlu_error",
                                 warnings=["nlu_error"], raw_text=text)
         t1 = time.perf_counter()
 
-        # 2. Decide (mutates `state`).
         try:
             decision = self.policy.decide(state, parse, today, text)
         except Exception:
             log.exception("dialogue policy failed")
-            state = self.get_state(session_id)      # discard the half-updated copy
+            state = self.get_state(session_id)
             decision = Decision(Action.ERROR, {}, ["policy_error"])
         t2 = time.perf_counter()
 
-        # 3. Speak.
         try:
             out = self.responder.render(
                 RenderRequest(action=decision.action, facts=decision.facts, user_text=text))
@@ -126,17 +103,16 @@ class DialogueManager:
                                warnings=["render_error"])
         t3 = time.perf_counter()
 
-        # 4. Remember.
         state.add_turn("user", text)
         state.add_turn("assistant", out.text)
-        if parse.intent != Intent.UNKNOWN:      # a garbled turn must not erase context
+        if parse.intent != Intent.UNKNOWN:
             state.last_intent = parse.intent
         state.last_action = decision.action
         state.turn_count += 1
         state.touch()
         self.store.save(state)
 
-        ms = lambda a, b: round((b - a) * 1000, 2)  # noqa: E731
+        ms = lambda a, b: round((b - a) * 1000, 2)
         return TurnResult(
             session_id=session_id,
             user_text=text,

@@ -1,11 +1,3 @@
-"""Conversation memory: where DialogueState lives between turns.
-
-Two interchangeable stores:
-* `InMemoryStore` - a dict; fastest, used by tests and the CLI by default.
-* `SQLiteStore`   - one row per session (state serialised as JSON), so a
-  conversation survives an app restart and several users can talk at once.
-  Standard-library sqlite3 only: nothing to install on Prayogshala.
-"""
 from __future__ import annotations
 
 import sqlite3
@@ -26,8 +18,6 @@ class InMemoryStore:
     def __init__(self) -> None:
         self._data: dict[str, str] = {}
 
-    # Stored as JSON (not the live object) so a failed turn cannot leave a
-    # half-modified state behind: the manager always works on a fresh copy.
     def load(self, session_id: str) -> Optional[DialogueState]:
         raw = self._data.get(session_id)
         return DialogueState.model_validate_json(raw) if raw else None

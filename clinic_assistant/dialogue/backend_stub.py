@@ -1,15 +1,3 @@
-"""STUB backend so the dialogue manager runs end to end before Member 3's module lands.
-
-Member 3: replace this with the real backend (database, scheduling rules) by
-implementing `backend.ClinicBackend`. Keep the method signatures.
-
-Rules used here (deliberately simple and deterministic, so tests are stable):
-* 30-minute slots inside the clinic's opening hours for that weekday.
-* A doctor is available only on the weekdays listed in the directory.
-* `SEED_BUSY` marks some recurring slots as already taken, so the
-  "slot unavailable -> offer alternatives" path can be demonstrated.
-* Bookings are kept in memory (lost on restart).
-"""
 from __future__ import annotations
 
 import itertools
@@ -24,7 +12,6 @@ from clinic_assistant.nlu.dates import WEEKDAYS
 SLOT_MINUTES = 30
 MAX_ALTERNATIVES = 3
 SEARCH_DAYS = 14
-# (doctor, weekday, time) that are always taken - demo data.
 SEED_BUSY = {
     ("Dr. Anita Rao", "friday", "10:00"),
     ("Dr. Anita Rao", "friday", "10:30"),
@@ -47,11 +34,10 @@ class DirectoryBackend:
         self._doctors = {d["name"]: d for d in data.get("doctors", [])}
         self._services = [s["name"] for s in data.get("services", [])]
         self._seed_busy = set(seed_busy)
-        self._booked: dict[tuple[str, str, str], str] = {}     # (doctor, date, time) -> id
+        self._booked: dict[tuple[str, str, str], str] = {}
         self._bookings: dict[str, tuple[str, str, str]] = {}
         self._ids = itertools.count(1001)
 
-    # ---------------------------------------------------------------- facts
     def clinic_name(self) -> str:
         return self._clinic.get("name", "our clinic")
 
@@ -73,9 +59,7 @@ class DirectoryBackend:
     def hours(self, weekday: str) -> Optional[str]:
         return (self._clinic.get("hours") or {}).get(weekday)
 
-    # --------------------------------------------------------- availability
     def _free(self, doctor: str, iso: str, time: str) -> Optional[str]:
-        """None if the slot is free, else the reason it is not."""
         day = Date.fromisoformat(iso)
         wd = WEEKDAYS[day.weekday()]
         hours = self.hours(wd)
@@ -113,14 +97,12 @@ class DirectoryBackend:
             if why is None:
                 return Availability(available=True, doctor=name, specialty=self.specialty_of(name))
             reasons.append(why)
-        # Report the most informative reason (closed day beats a single busy doctor).
         order = ["clinic_closed", "outside_hours", "doctor_not_working", "already_booked"]
         reason = min(reasons, key=order.index)
         return Availability(available=False, doctor=doctor, specialty=specialty, reason=reason,
                             alternatives=self._alternatives(cands, date, time))
 
     def _alternatives(self, cands: list[str], iso: str, time: str) -> list[dict[str, Any]]:
-        """Nearest free times the same day, then the same time on later days."""
         out: list[dict[str, Any]] = []
         want = _mins(time)
         same_day = sorted(self._day_slots(iso), key=lambda s: (abs(_mins(s) - want), s))
@@ -143,7 +125,6 @@ class DirectoryBackend:
                 out.append(found)
         return out[:MAX_ALTERNATIVES]
 
-    # -------------------------------------------------------------- booking
     def book(self, doctor, date, time, session_id, service=None) -> str:
         if doctor not in self._doctors or self._free(doctor, date, time) is not None:
             raise SlotTaken(f"{doctor} {date} {time}")

@@ -1,14 +1,3 @@
-"""Dialogue state: everything the assistant remembers about one conversation.
-
-The NLU reports only what was said in ONE turn (a delta). This module owns the
-merged picture across turns: which booking details we already have, what we are
-waiting for, what we offered, and what has been booked.
-
-    IDLE ──book──► COLLECTING ──all slots──► AWAITING_CONFIRMATION ──yes──► BOOKED
-                       ▲   │                     │  ▲         │
-                       │   └──slot taken──► CHOOSING_ALTERNATIVE
-                       └─────────── "no" / correction ───────┘
-"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -19,29 +8,26 @@ from pydantic import BaseModel, Field
 
 from clinic_assistant.schemas import Action, ConversationContext, Intent, Slots, Turn
 
-MAX_HISTORY = 20          # turns kept in memory / persisted
+MAX_HISTORY = 20
 BOOKING_FIELDS = ("doctor", "specialty", "service", "date", "time")
 
 
 class Phase(str, Enum):
     IDLE = "idle"
-    COLLECTING = "collecting"                       # asking for missing details
-    AWAITING_CONFIRMATION = "awaiting_confirmation"  # read back, waiting for yes/no
-    CHOOSING_ALTERNATIVE = "choosing_alternative"    # requested slot taken, options offered
+    COLLECTING = "collecting"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    CHOOSING_ALTERNATIVE = "choosing_alternative"
     BOOKED = "booked"
 
 
 class BookingSlots(BaseModel):
-    """The merged booking-in-progress (not a per-turn delta)."""
-
     doctor: Optional[str] = None
     specialty: Optional[str] = None
     service: Optional[str] = None
-    date: Optional[str] = None      # ISO
-    time: Optional[str] = None      # HH:MM
+    date: Optional[str] = None
+    time: Optional[str] = None
 
     def missing(self) -> list[str]:
-        """Required slots still empty, in the order we ask for them."""
         out = []
         if not (self.doctor or self.specialty):
             out.append("doctor")
@@ -55,7 +41,6 @@ class BookingSlots(BaseModel):
         return not any(getattr(self, f) for f in BOOKING_FIELDS)
 
     def public(self) -> dict[str, Any]:
-        """Facts shape used by the renderer: {doctor, specialty, date, time} (+service)."""
         d = {"doctor": self.doctor, "specialty": self.specialty,
              "date": self.date, "time": self.time}
         if self.service:
@@ -73,30 +58,26 @@ class Booking(BaseModel):
     service: Optional[str] = None
     date: str
     time: str
-    status: str = "confirmed"       # confirmed | cancelled (rescheduled)
+    status: str = "confirmed"
 
 
 class DialogueState(BaseModel):
     session_id: str
     phase: Phase = Phase.IDLE
     slots: BookingSlots = Field(default_factory=BookingSlots)
-    pending_slot: Optional[str] = None                 # what the last question asked for
-    # True when the backend picked the doctor for a specialty request ("a cardiologist"),
-    # so availability may move to another doctor of that specialty.
+    pending_slot: Optional[str] = None
     auto_doctor: bool = False
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
-    reschedule_of: Optional[str] = None                # booking id being changed
+    reschedule_of: Optional[str] = None
     bookings: list[Booking] = Field(default_factory=list)
     history: list[Turn] = Field(default_factory=list)
     last_intent: Optional[Intent] = None
     last_action: Optional[Action] = None
     turn_count: int = 0
-    clarify_streak: int = 0                            # consecutive "didn't understand"
+    clarify_streak: int = 0
     updated_at: str = ""
 
-    # ------------------------------------------------------------------
     def pending_action(self) -> Optional[str]:
-        """The string the NLU contract expects in ConversationContext.pending_action."""
         if self.phase == Phase.AWAITING_CONFIRMATION:
             return "awaiting_confirmation"
         if self.phase == Phase.CHOOSING_ALTERNATIVE:
@@ -106,7 +87,6 @@ class DialogueState(BaseModel):
         return None
 
     def to_context(self, today: Optional[str]) -> ConversationContext:
-        """Read-only slice handed to the NLU before each parse."""
         return ConversationContext(
             history=list(self.history),
             current_slots=self.slots.as_slots(),
@@ -127,7 +107,6 @@ class DialogueState(BaseModel):
         return None
 
     def reset_flow(self) -> None:
-        """Forget the booking in progress (keeps history and past bookings)."""
         self.phase = Phase.IDLE
         self.slots = BookingSlots()
         self.pending_slot = None
