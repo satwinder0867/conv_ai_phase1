@@ -110,6 +110,7 @@ Patient details: `ask_missing_slot` may ask for `patient_name` or `phone`. Facts
 
 New actions added by Member 2:
 * `ask_what_to_change` — facts `current: {doctor,specialty,date,time}`, `rescheduling: bool` (user said "no" to a read-back).
+* Cancellation, all with `booking: {booking_id, doctor, specialty, date, time}` where relevant: `confirm_cancel`, `booking_cancelled`, `cancel_aborted` (`booking` may be null), `choose_booking` (`bookings: [...]`), `no_booking`, `flow_abandoned` (`rescheduling: bool`).
 * `suggest_times` — facts `period`, `have: {doctor,specialty,date}`, `options: [{doctor,date,time}]` (user answered "morning"/"afternoon"/"anytime").
 * `offer_alternatives` may now carry date-only options `[{doctor,specialty,date}]` when the doctor doesn't work the requested day.
 
@@ -126,6 +127,6 @@ Implement `clinic_assistant/dialogue/backend.py::ClinicBackend` and pass it as
 | `hours(weekday)` | `"09:00-17:00"` or `None` (closed) |
 | `check(doctor, specialty, date, time)` | `Availability(available, doctor, specialty, reason, alternatives=[{doctor,date,time}])`; `doctor=None` means any doctor of `specialty` |
 | `book(doctor, date, time, session_id, service=, patient_name=, phone=)` | booking reference like `CC-1001`; raise `SlotTaken` if no longer free. `phone` is the full 10-digit number: store it, never log it |
-| `cancel(booking_id)` | `bool` |
+| `cancel(booking_id)` | `True` if the booking existed and its slot is released, else `False`. Used for cancellations and when a booking is rescheduled |
 
 `reason` values: `already_booked`, `doctor_not_working`, `clinic_closed`, `outside_hours`, `no_doctor_for_specialty`.
