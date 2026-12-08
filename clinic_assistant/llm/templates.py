@@ -78,7 +78,17 @@ _QUESTION = {
     "date": "What date works for you?",
     "time": "What time would you prefer?",
     "service": "Which service do you need?",
+    "patient_name": "May I have the patient's full name?",
+    "phone": "What is the best contact number? (10-digit mobile)",
 }
+
+
+def _patient_text(f: dict) -> str:
+    """', for Ravi Kumar (mobile ******3210)' when patient details are present."""
+    if not f.get("patient_name"):
+        return ""
+    phone = f" (mobile {f['phone']})" if f.get("phone") else ""
+    return f", for {f['patient_name']}{phone}"
 
 
 def render_template(action: Action, facts: dict, settings: Settings) -> str:
@@ -121,11 +131,11 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
         return f"Got it, {have}. {q}" if have else q
 
     if action == Action.CONFIRM_BOOKING:
-        return f"Please confirm: {_slot_text(f)}. Shall I book it? (yes/no)"
+        return f"Please confirm: {_slot_text(f)}{_patient_text(f)}. Shall I book it? (yes/no)"
 
     if action == Action.BOOKING_CONFIRMED:
         ref = f" Your booking reference is {f['booking_id']}." if f.get("booking_id") else ""
-        return f"Your appointment is booked: {_slot_text(f)}.{ref}"
+        return f"Your appointment is booked: {_slot_text(f)}{_patient_text(f)}.{ref}"
 
     if action in (Action.OFFER_ALTERNATIVES, Action.SLOT_UNAVAILABLE):
         req = _slot_text(f.get("requested") or f)
@@ -137,7 +147,8 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
         return f"{head} I can offer: {opts}. Which would you prefer?"
 
     if action == Action.CORRECTION_APPLIED:
-        return f"Updated. Now: {_slot_text(f.get('current') or {})}. Is that right?"
+        cur = f.get("current") or {}
+        return f"Updated. Now: {_slot_text(cur)}{_patient_text(cur)}. Is that right?"
 
     if action == Action.SUGGEST_TIMES:
         have = _slot_text(f.get("have") or {})
@@ -166,6 +177,11 @@ def render_template(action: Action, facts: dict, settings: Settings) -> str:
                     "Could you check the name or tell me the specialty you need?")
         if problem.startswith("invalid_time"):
             return "I couldn't read that time. Could you give it like 10:30 AM?"
+        if problem.startswith("invalid_name"):
+            return "I couldn't read that as a name. Could you give the patient's full name?"
+        if problem.startswith("invalid_phone"):
+            return ("That doesn't look like a valid mobile number. "
+                    "Could you give a 10-digit number, like 98765 43210?")
         if problem.startswith("invalid_date"):
             return "I couldn't read that date. Could you give it like 11 December?"
         return "I couldn't use that. Could you rephrase or check the details?"
