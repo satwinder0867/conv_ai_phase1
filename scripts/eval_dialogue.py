@@ -212,8 +212,10 @@ def markdown(report: dict) -> str:
         lines += ["", "## Failures", "", "| ID | Turn | User said | Problem |", "|---|---|---|---|"]
         for f in failures:
             lines.append(f"| {f['id']} | {f['turn']} | {f['user']} | {'; '.join(f['problems'])} |")
-    lines += ["", f"Known defects passing: {known['passed']}/{known['runs']} runs "
-              "(excluded from the headline).", ""]
+    if known["runs"]:
+        lines += ["", f"Known defects passing: {known['passed']}/{known['runs']} runs "
+                  "(excluded from the headline)."]
+    lines.append("")
     return "\n".join(lines)
 
 
