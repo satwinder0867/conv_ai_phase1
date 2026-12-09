@@ -36,6 +36,7 @@ import statistics
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -227,7 +228,8 @@ def main() -> None:
     if args.repeats < 1:
         ap.error("--repeats must be at least 1")
 
-    settings = load_settings()
+    # Fresh in-memory bookings: an evaluation must not read or write data/bookings.db.
+    settings = replace(load_settings(), bookings_db_path=Path(":memory:"))
     api = ApiSettings(mode=args.mode, today=TODAY)
     scenarios = load_scenarios(SCENARIOS)
     if args.only:

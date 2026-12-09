@@ -1,6 +1,9 @@
 """Tests for the HTTP API (clinic_assistant/api). Offline: rules NLU, template replies, fixed date."""
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,7 +16,7 @@ from .conftest import TODAY
 
 def make_client(**overrides) -> TestClient:
     api = ApiSettings(mode="rules", today=TODAY, **overrides)
-    return TestClient(create_app(api, settings=load_settings({"LLM_ENABLED": "false"})))
+    return TestClient(create_app(api, settings=replace(load_settings({"LLM_ENABLED": "false"}), bookings_db_path=Path(":memory:"))))
 
 
 @pytest.fixture
@@ -97,7 +100,7 @@ def test_reset_forgets_the_conversation(client):
 
 def test_directory_lists_doctors_and_hours(client):
     d = client.get("/api/directory").json()
-    assert len(d["doctors"]) == 6
+    assert len(d["doctors"]) == 9
     assert d["hours"]["saturday"] == "09:00-13:00"
     assert d["hours"]["sunday"] is None
 
@@ -200,7 +203,7 @@ def test_bad_api_settings_are_refused(kwargs):
 
 
 def test_rules_mode_switches_the_llm_off_everywhere():
-    settings = load_settings({"LLM_ENABLED": "true", "GEMINI_API_KEY": "dummy"})
+    settings = replace(load_settings({"LLM_ENABLED": "true", "GEMINI_API_KEY": "dummy"}), bookings_db_path=Path(":memory:"))
     dm, used = build_dialogue_manager(ApiSettings(mode="rules"), settings)
     assert used.llm_available is False
     assert dm.responder.settings.llm_available is False
