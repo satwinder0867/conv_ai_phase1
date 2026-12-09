@@ -4,4 +4,7 @@ pydantic==2.14.4
 openai==3.65.0          # used for Gemini, Groq and OpenRouter (OpenAI-compatible endpoints)
 python-dotenv==1.2.4
 pytest==9.2.0
+fastapi==0.166.0        # HTTP API in front of the dialogue manager (web UI, tests, evaluation)
+uvicorn==0.56.0         # ASGI server that runs the API: scripts/serve.py
+httpx==0.29.0           # required by FastAPI's TestClient in tests/test_api.py
 # anthropic==2.17.0     # only needed if LLM_PROVIDER=anthropic

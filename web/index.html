@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CityCare Clinic Assistant</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d7680'/%3E%3Cpath d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">+</span>
+      <div>
+        <h1 id="clinic-name">CityCare Clinic</h1>
+        <p class="sub">Appointment assistant</p>
+      </div>
+    </div>
+    <div class="status" id="status" role="status">Connecting…</div>
+  </header>
+
+  <p class="banner">Demo with synthetic data only. Use made-up names and phone numbers. In an emergency call 112.</p>
+
+  <main class="layout">
+    <section class="chat" aria-label="Conversation">
+      <div class="quick" aria-label="Try a use case">
+        <span class="quick-label">Try:</span>
+        <button type="button" class="chip" data-say="Who is the dermatologist?">Doctors</button>
+        <button type="button" class="chip" data-say="What are your hours on Saturday?">Opening hours</button>
+        <button type="button" class="chip" data-say="Book a cardiologist">Book</button>
+        <button type="button" class="chip" data-say="Actually make it 4pm">Correct the time</button>
+        <button type="button" class="chip" data-say="Book Dr Rao on Friday at 10am">Busy slot</button>
+        <button type="button" class="chip" data-say="Cancel my appointment">Cancel</button>
+        <button type="button" class="chip warn" data-say="I have chest pain">Emergency</button>
+      </div>
+
+      <ol class="log" id="log" aria-live="polite"></ol>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <label for="msg" class="visually-hidden">Message</label>
+        <input id="msg" name="msg" type="text" placeholder="Type a message, e.g. book a cardiologist on Friday" required>
+        <button type="submit" id="send">Send</button>
+      </form>
+      <div class="composer-foot">
+        <span id="counter" class="muted"></span>
+        <span class="actions">
+          <button type="button" class="link" id="btn-state">Show memory</button>
+          <button type="button" class="link" id="btn-download">Download transcript</button>
+          <button type="button" class="link" id="btn-reset">New conversation</button>
+        </span>
+      </div>
+    </section>
+
+    <aside class="trace" id="trace" aria-label="How the reply was produced">
+      <div class="trace-head">
+        <h2>Pipeline trace</h2>
+        <span class="muted" id="trace-turn">No turns yet</span>
+      </div>
+      <div id="trace-body">
+        <p class="muted">Send a message to see the intent, the dialogue action, what the assistant remembers and how long each stage took. Click any reply to see its trace.</p>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="state-dialog">
+    <div class="dialog-head">
+      <h2>What the assistant remembers</h2>
+      <button type="button" class="link" id="state-close">Close</button>
+    </div>
+    <pre id="state-json"></pre>
+  </dialog>
+
+  <script src="static/app.js"></script>
+</body>
+</html>
