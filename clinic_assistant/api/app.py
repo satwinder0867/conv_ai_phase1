@@ -6,6 +6,7 @@ Endpoints (all under /api):
     POST /api/sessions/{session_id}/reset  forget a conversation
     GET  /api/sessions/{session_id}/state  what the assistant remembers (phone masked)
     GET  /api/directory                    doctors, specialties and opening hours
+    GET  /                                 the web chat page (web/index.html); assets under /static
 
 One DialogueManager is built when the app is created and shared by all requests; each
 conversation is isolated by its session id. The manager never raises, so the error handlers
@@ -20,19 +21,21 @@ from typing import Optional
 
 from fastapi import FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from clinic_assistant.api.models import (
     SESSION_ID_PATTERN, ChatRequest, ChatResponse, DirectoryResponse, ErrorResponse,
     HealthResponse, ResetResponse, StateResponse, TurnTrace,
 )
 from clinic_assistant.api.settings import ApiSettings, load_api_settings
-from clinic_assistant.config import Settings, load_settings
+from clinic_assistant.config import PROJECT_ROOT, Settings, load_settings
 from clinic_assistant.dialogue import DialogueManager
 from clinic_assistant.dialogue.memory import InMemoryStore, SQLiteStore
 
 log = logging.getLogger(__name__)
 
+WEB_DIR = PROJECT_ROOT / "web"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SessionId = Path(pattern=SESSION_ID_PATTERN)
 
@@ -136,5 +139,15 @@ def create_app(api: Optional[ApiSettings] = None, settings: Optional[Settings] =
         backend = app.state.dm.backend
         return DirectoryResponse(clinic=backend.clinic_name(), doctors=backend.directory(),
                                  hours={d: backend.hours(d) for d in WEEKDAYS})
+
+    # ---- web UI -------------------------------------------------------------------------
+    # The page uses relative URLs only ("api/chat", "static/app.js"), so it also works when
+    # the whole app sits under a proxy prefix such as /proxy/8000/ on Prayogshala.
+    if WEB_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+        @app.get("/", include_in_schema=False)
+        def index() -> FileResponse:
+            return FileResponse(WEB_DIR / "index.html")
 
     return app
