@@ -7,7 +7,7 @@ to the GitHub repository; the module guides explain each file in detail.
 |---|---|---|---|---|
 | Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 test files |
 | Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 61 tests |
-| Member 3 | Backend | not yet in the repository (a stub stands in) | — | — |
+| Ravi Kumar | Backend | `clinic_assistant/backend/`, `data/clinic_directory.json` | [ravi_module_guide.md](ravi_module_guide.md) | `tests/test_backend.py`, 23 tests |
 | Member 4 | UI, API integration, evaluation | not yet in the repository | — | — |
 
 ---
@@ -80,4 +80,28 @@ Remembers the conversation, decides the next step, and drives the booking to com
 | [9d456f5](https://github.com/satwinder0867/conv_ai_phase1/commit/9d456f5) | Cancel booking flow with confirmation and stop-booking handling |
 | [6255b12](https://github.com/satwinder0867/conv_ai_phase1/commit/6255b12) | Tests for cancelling bookings and abandoning a booking in progress |
 
-The full history is in `git log --author="Sumanth T P"` and `git log --author="Satwinder Singh"`.
+---
+
+## Ravi Kumar: Backend
+
+Holds the clinic's data, decides whether a slot can be booked, and records bookings.
+
+**What was added**
+- **Clinic data:** extended `data/clinic_directory.json` to 9 doctors and 7 services, with a FAQ and seeded busy slots for demos; the keys the NLU reads were kept.
+- **Directory lookup:** doctors by name or specialty, services, opening hours per weekday, specialty of a doctor.
+- **Availability:** 30-minute slots within opening hours on each doctor's working days; reasons `clinic_closed`, `outside_hours`, `doctor_not_working`, `already_booked`, `no_doctor_for_specialty`; up to three nearest alternatives.
+- **Booking store:** bookings in SQLite (`data/bookings.db`) with references `CC-1001…`; a unique index makes double booking impossible; cancelling frees the slot; bookings survive a restart.
+- **Input safety:** the backend re-validates doctor, date (including past dates), time, phone and booking reference; parameterised SQL only; phone numbers never logged.
+- **Retrieval:** keyword search over the directory and FAQ, each result citing its source.
+- **Wiring:** `ClinicDB` is the default backend of the dialogue manager; `BOOKINGS_DB_PATH` setting.
+- **Tests:** `tests/test_backend.py`, 23 tests, including an end-to-end booking through the dialogue manager.
+
+**Commits**
+| Commit | Change |
+|---|---|
+| _to add after pushing_ | Backend package: directory, availability, SQLite store, validation, retrieval |
+| _to add after pushing_ | Extended clinic directory data |
+| _to add after pushing_ | Backend wired as the dialogue manager default, `BOOKINGS_DB_PATH` setting |
+| _to add after pushing_ | Backend tests and module guide |
+
+The full history is in `git log --author="Sumanth T P"`, `git log --author="Satwinder Singh"` and `git log --author="Ravi Kumar"`.

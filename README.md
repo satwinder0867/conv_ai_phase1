@@ -95,7 +95,7 @@ bot> Your appointment is cancelled: Dr. Anita Rao on Friday, 11 December 2026 at
 |---|---|---|
 | NLU | Regex and dictionary rules with confidence scores; the LLM is called only when rules are unsure; LLM output is validated against the clinic directory | Fast, free and testable for clear messages; still handles vague ones |
 | Dialogue manager | Deterministic Python state machine with five phases | Every decision is explainable and unit-tested; no model can skip a step |
-| Backend | `ClinicBackend` interface; a stub implements it from `data/clinic_directory.json` | The real backend can replace the stub without changing the dialogue code |
+| Backend | `ClinicDB` implements the `ClinicBackend` interface: directory from `data/clinic_directory.json`, 30-minute slots, bookings in SQLite (`data/bookings.db`) | Bookings survive restarts; a unique index makes double booking impossible; inputs are re-validated |
 | Renderer | LLM rephrasing checked for invented dates, times, doctors and references | Natural replies that cannot state anything the backend didn't supply |
 | Memory | Session state as JSON in memory or SQLite | Conversations survive a restart; each session is isolated |
 
@@ -190,9 +190,10 @@ clinic_assistant/
   schemas.py           shared data contracts between modules
   nlu/                 preprocess, dates, entities, rules, validate, llm_parser, hybrid
   llm/                 client, prompts, templates, grounding, render
-  dialogue/            state, policy, manager, memory, backend interface, backend stub
+  dialogue/            state, policy, manager, memory, backend interface, backend stub (tests)
+  backend/             directory, availability + booking service, SQLite store, validation, retrieval
 data/
-  clinic_directory.json   synthetic doctors, specialties, services, hours
+  clinic_directory.json   synthetic doctors, specialties, services, hours, FAQ, seeded busy slots
   nlu_testset.jsonl       50 labelled utterances
 scripts/
   chat.py              full assistant in the terminal
@@ -229,14 +230,14 @@ All settings come from `.env` (see `.env.example`):
 |---|---|---|
 | **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/satwinder_module_guide.md) |
 | **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, cancelling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/sumanth_module_guide.md) |
-| Member 3 | Backend: business logic, database, retrieval | In progress; a stub backend stands in |
+| **Ravi Kumar** | Backend: clinic data, availability, SQLite bookings, input validation, retrieval | [Contributions](docs/contributions.md#ravi-kumar-backend) · [Module guide](docs/ravi_module_guide.md) |
 | Member 4 | UI, API integration and evaluation | In progress |
 
 Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 
 ## Known limitations
 
-- The backend is a stub: availability is synthetic and bookings are lost on restart.
+- Availability is synthetic (fixed 30-minute slots, one clinic, seeded busy slots); there is no real calendar or authentication.
 - Only bookings made in the current conversation can be cancelled; there is no lookup by phone number yet.
 - Vague answers like "the later one" need the LLM; in rules-only mode the assistant asks the user to rephrase.
 - Only Indian mobile numbers are accepted, and patient names are not checked against any record.

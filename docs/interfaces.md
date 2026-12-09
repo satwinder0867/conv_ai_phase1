@@ -116,8 +116,13 @@ New actions added by Member 2:
 
 ## 5. Backend (Member 3) — the dialogue manager calls this
 
-Implement `clinic_assistant/dialogue/backend.py::ClinicBackend` and pass it as
-`DialogueManager(backend=...)`. `dialogue/backend_stub.py` is a working stub to replace.
+`clinic_assistant/backend/service.py::ClinicDB` implements `dialogue/backend.py::ClinicBackend` and is
+the `DialogueManager` default: `ClinicDB(directory_path, db_path="data/bookings.db", today=None)`.
+`dialogue/backend_stub.py` remains as an in-memory reference used by the dialogue tests.
+`check()` and `book()` raise `InvalidRequest` (a `ValueError`) for malformed or past dates, malformed
+times and, in `book()`, unknown doctors, off-grid times or a non-10-digit phone.
+Extras: `search(query, k=3) -> [{text, source, score}]` (directory/FAQ retrieval with citation) and
+`bookings(session_id=None)` (active bookings, phone masked).
 
 | method | returns |
 |---|---|
