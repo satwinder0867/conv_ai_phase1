@@ -52,6 +52,7 @@ After the change: 256 passed, and no `.db` file is created by the tests or the e
 
 ## Things to know
 
-- `scripts/eval_dialogue.py` still reports two scenarios as failing, K1 ("Book Dr Rao yesterday") and K2 (a name reply picking the wrong doctor). They are labelled `known_defect` in the scenario file and are excluded from the headline numbers. They were not touched.
+- `scripts/eval_dialogue.py` still reports two scenarios as failing, K1 ("Book Dr Rao yesterday") and K2 (a name reply picking the wrong doctor). They are labelled `known_defect` in the scenario file and are excluded from the headline numbers. They were not touched in this merge.
+- **Update:** both were fixed afterwards (commits 9d02749 and 919f420) and are now the edge-case scenarios E7 and E8. The evaluation passes all 14 scenarios (42 runs) in rules mode.
 - `scripts/serve.py` and the web UI use the real `data/bookings.db`, which is intended: bookings made through the UI persist. Delete the file to start with an empty calendar.
 - If new tests build the API or the dialogue manager with default settings, they should use an in-memory bookings database in the same way.
