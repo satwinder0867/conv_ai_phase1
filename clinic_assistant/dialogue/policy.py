@@ -110,6 +110,22 @@ def _name(text: str) -> Optional[str]:
     return " ".join(w[:1].upper() + w[1:] for w in t.split(" "))
 
 
+def _stray_doctor(parse: ParseResult, text: str) -> bool:
+    """True when the only thing the NLU found is a doctor matched by first name inside what
+    is really a person's full name: 'Priya Sharma' is not Dr. Priya Nair."""
+    s = parse.slots
+    if not s.doctor or s.specialty or s.service or s.date or s.time:
+        return False
+    if re.search(r"\b(dr\.?|doctor)\b", text, re.I):
+        return False
+    name = _name(text)
+    if not name or len(name.split()) < 2:
+        return False
+    words = set(name.lower().split())
+    parts = re.sub(r"^dr\.?\s+", "", s.doctor, flags=re.I).lower().split()
+    return parts[-1] not in words
+
+
 def _mins(hhmm: str) -> int:
     """'HH:MM' -> minutes since midnight."""
     return int(hhmm[:2]) * 60 + int(hhmm[3:])
@@ -558,7 +574,8 @@ class DialoguePolicy:
                 changed["phone"] = mask_phone(phone)
             s.phone = phone
         name_text = _NAME_CUE.search(text)
-        if asking == "patient_name" or name_text:
+        stray = _stray_doctor(parse, text)
+        if asking == "patient_name" or name_text or stray:
             name = _name(name_text.group(1) if name_text else text)
             if name:
                 if name != s.patient_name:
@@ -574,10 +591,12 @@ class DialoguePolicy:
                 return Decision(Action.INVALID_INPUT, {"problem": "invalid_phone", "detail": ""},
                                 ["rejected:invalid_phone"])
             return None
-        if not changed and not (phone or name_text):
+        if not changed and not (phone or name_text or stray):
             return None
 
         notes = [f"captured:{','.join(changed) or 'unchanged'}"]
+        if stray:
+            notes.append(f"ignored_doctor:{parse.slots.doctor}")
         correction = state.phase == Phase.AWAITING_CONFIRMATION and bool(changed)
         d = self._advance(state, changed if correction else None)
         d.notes[:0] = notes
