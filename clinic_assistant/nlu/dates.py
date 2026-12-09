@@ -10,6 +10,7 @@ Conventions (document these in the report):
   today. "this Friday" = on or after today.
 * Day-first numeric dates (India): 05/12/2026 is 5 December.
 * A day+month with no year that has already passed rolls to next year.
+* "yesterday" and "last Friday" resolve to past dates; validation then rejects them.
 """
 from __future__ import annotations
 
@@ -57,7 +58,12 @@ def resolve_date(text: str, today: date) -> Optional[date]:
     if m:
         return _safe_date(int(m[1]), int(m[2]), int(m[3]))
 
-    # 2. Relative keywords (longest first so "day after tomorrow" wins).
+    # 2. Relative keywords (longest first so "day after tomorrow" wins). Past ones are
+    #    resolved too, so validation can reject them instead of silently ignoring them.
+    if re.search(r"\bday before yesterday\b", t):
+        return today - timedelta(days=2)
+    if re.search(r"\byesterday\b", t):
+        return today - timedelta(days=1)
     if re.search(r"\bday after tomorrow\b", t):
         return today + timedelta(days=2)
     if re.search(r"\b(tomorrow|tmrw|tmw)\b", t):
@@ -65,22 +71,28 @@ def resolve_date(text: str, today: date) -> Optional[date]:
     if re.search(r"\b(today|tonight)\b", t):
         return today
 
-    # 3. "this friday" / "next friday" / bare "friday"
+    # 3. "last friday" = the most recent such day strictly before today.
+    m = re.search(rf"\blast\s+({_WD_RE})\b", t)
+    if m:
+        delta = (today.weekday() - WEEKDAYS.index(m[1])) % 7 or 7
+        return today - timedelta(days=delta)
+
+    # 4. "this friday" / "next friday" / bare "friday"
     m = re.search(rf"\b(this|next)?\s*({_WD_RE})\b", t)
     if m:
         wd = WEEKDAYS.index(m[2])
         return _next_weekday(today, wd, allow_today=(m[1] == "this"))
 
-    # 4. "11 dec", "11th of december 2026"
+    # 5. "11 dec", "11th of december 2026"
     m = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\b(?:\s+(\d{{4}}))?", t)
     if m:
         return _with_year(int(m[1]), _MONTHS[m[2]], m[3], today)
-    # 5. "dec 11", "december 11th, 2026"
+    # 6. "dec 11", "december 11th, 2026"
     m = re.search(rf"\b({_MONTH_RE})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s+(\d{{4}}))?", t)
     if m:
         return _with_year(int(m[2]), _MONTHS[m[1]], m[3], today)
 
-    # 6. Numeric day-first: 11/12/2026, 11-12-2026, 11/12
+    # 7. Numeric day-first: 11/12/2026, 11-12-2026, 11/12
     m = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b", t)
     if m:
         year = m[3]

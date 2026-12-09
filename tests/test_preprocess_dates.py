@@ -50,6 +50,10 @@ def test_preprocess_truncates_and_flags_injection():
     ("2027-01-05", "2027-01-05"),
     ("11/12/2026", "2026-12-11"),    # day-first
     ("3 jan", "2027-01-03"),         # already passed this year -> rolls over
+    ("yesterday", "2026-12-06"),     # past dates resolve so validation can reject them
+    ("day before yesterday", "2026-12-05"),
+    ("last friday", "2026-12-04"),
+    ("last monday", "2026-11-30"),   # today is Monday -> strictly before
 ])
 def test_resolve_date(text, expected):
     assert dates.resolve_date(text, TODAY).isoformat() == expected
