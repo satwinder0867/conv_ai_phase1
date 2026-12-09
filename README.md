@@ -250,5 +250,7 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 | [docs/interfaces.md](docs/interfaces.md) | Contracts between the NLU, dialogue manager, renderer, backend and UI |
 | [docs/satwinder_module_guide.md](docs/satwinder_module_guide.md) | NLU and LLM integration, file by file |
 | [docs/sumanth_module_guide.md](docs/sumanth_module_guide.md) | Dialogue management, file by file |
+| [docs/ravi_module_guide.md](docs/ravi_module_guide.md) | Backend: directory, availability, SQLite bookings, validation, retrieval, file by file |
 | [docs/contributions.md](docs/contributions.md) | Who built what, with commits |
+| [docs/merge_notes_vivek_task.md](docs/merge_notes_vivek_task.md) | What failed when the API branch was merged, and what was fixed |
 | [docs/screenshots/](docs/screenshots/) | Prayogshala runs |
