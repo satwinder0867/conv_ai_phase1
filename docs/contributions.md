@@ -8,7 +8,7 @@ to the GitHub repository; the module guides explain each file in detail.
 | Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 test files |
 | Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 65 tests |
 | Ravi Kumar | Backend | `clinic_assistant/backend/`, `data/clinic_directory.json` | [ravi_module_guide.md](ravi_module_guide.md) | `tests/test_backend.py`, 23 tests |
-| Member 4 | UI, API integration, evaluation | not yet in the repository | — | — |
+| Vivek Agarwal | API, web UI, evaluation | `clinic_assistant/api/`, `web/`, `scripts/serve.py`, `scripts/eval_dialogue.py`, `data/dialogue_scenarios.jsonl` | [vivek_module_guide.md](vivek_module_guide.md) | `tests/test_api.py`, `tests/test_eval_dialogue.py`, 45 tests |
 
 ---
 
@@ -108,4 +108,31 @@ Holds the clinic's data, decides whether a slot can be booked, and records booki
 | _to add after pushing_ | Backend wired as the dialogue manager default, `BOOKINGS_DB_PATH` setting |
 | _to add after pushing_ | Backend tests and module guide |
 
-The full history is in `git log --author="Sumanth T P"`, `git log --author="Satwinder Singh"` and `git log --author="Ravi Kumar"`.
+---
+
+## Vivek Agarwal: API, web UI and evaluation
+
+Puts the assistant behind an HTTP API, gives it a browser front end, and measures it end to end.
+
+**What was added**
+- **API** (`clinic_assistant/api/`): FastAPI app with `/api/chat`, session reset and state, health and directory endpoints; request validation (session id pattern, blank and oversized messages); every error returned as JSON; works behind the Prayogshala proxy.
+- **Web UI** (`web/`): chat page with quick-start buttons for each use case, a pipeline trace panel (intent, confidence, action, phase, slots, notes, per-stage latency), memory view, transcript download with phone numbers masked, and a new-conversation button.
+- **Serve script** (`scripts/serve.py`): mode, fixed date, session and bookings database, host, port and proxy prefix flags.
+- **Evaluation** (`scripts/eval_dialogue.py`, `data/dialogue_scenarios.jsonl`): 6 use-case and 8 edge-case conversations, plus known defects tracked separately; task success, action, slot and reply accuracy, turns and p50/p95 latency; environment record in every result. Results in [evaluation.md](evaluation.md).
+- **Defects found and reported:** past dates via "yesterday" and a patient name changing the doctor (now fixed by Sumanth, E7 and E8), and the surname clash K3 (open).
+- **Tests:** `tests/test_api.py` (28) and `tests/test_eval_dialogue.py` (17).
+
+**Commits**
+| Commit | Change |
+|---|---|
+| [1cd0a88](https://github.com/satwinder0867/conv_ai_phase1/commit/1cd0a88) | FastAPI, uvicorn and httpx added to requirements |
+| [c927a6b](https://github.com/satwinder0867/conv_ai_phase1/commit/c927a6b) | API settings: NLU mode, fixed date, message limit, proxy root path |
+| [d3b616f](https://github.com/satwinder0867/conv_ai_phase1/commit/d3b616f) | Request and response models for the chat API |
+| [99b341e](https://github.com/satwinder0867/conv_ai_phase1/commit/99b341e) | FastAPI app with chat, session, state, health and directory endpoints |
+| [2814f65](https://github.com/satwinder0867/conv_ai_phase1/commit/2814f65) | Serve script to run the API locally or behind a proxy |
+| [e4970e5](https://github.com/satwinder0867/conv_ai_phase1/commit/e4970e5) | Web chat UI with pipeline trace, memory view and transcript download |
+| [f7862d9](https://github.com/satwinder0867/conv_ai_phase1/commit/f7862d9) | API tests, including invalid input and session handling |
+| [d92820e](https://github.com/satwinder0867/conv_ai_phase1/commit/d92820e) | End-to-end dialogue evaluation with scenario set |
+| [7066a0c](https://github.com/satwinder0867/conv_ai_phase1/commit/7066a0c) | `--bookings-db` flag for repeatable demos; surname clash tracked as K3 |
+
+The full history is in `git log --author="Sumanth T P"`, `git log --author="Satwinder Singh"`, `git log --author="Ravi Kumar"` and `git log --author="Vivek Agarwal"`.

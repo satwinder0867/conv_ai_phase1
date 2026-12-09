@@ -158,6 +158,21 @@ Commands inside the chat: `/state` shows what the assistant remembers (phone mas
 starts over, `/quit` exits. `--debug` prints the intent, action, phase, slots, decision notes
 and latency of each turn.
 
+Web UI and API (open http://127.0.0.1:8000 after starting):
+```bash
+python scripts/serve.py --mode rules --today 2026-12-07 --bookings-db :memory:
+```
+`--bookings-db :memory:` starts every run with an empty calendar, so demo references and free
+slots are the same each time. Drop it to keep bookings in `data/bookings.db`; use `--mode hybrid`
+(the default) to use the LLM. The page has quick-start buttons for each use case, and shows the
+pipeline trace (intent, action, slots, latency) of any reply you click; **Show memory**,
+**Download transcript** (phone numbers masked) and **New conversation** are at the bottom.
+API documentation is at http://127.0.0.1:8000/docs.
+
+**Web UI on Prayogshala:** start the server as above, then open the lab's URL with `/lab`
+replaced by `/proxy/8000/` (keep the trailing slash). The page uses relative URLs, so it works
+under that prefix; `/docs` there also needs `--root-path` set to the full prefix before `/`.
+
 NLU only (see how a single sentence is parsed):
 ```bash
 python scripts/try_nlu.py
@@ -176,10 +191,20 @@ python -m pytest -q
 | `tests/test_rules_and_validate.py`, `tests/test_preprocess_dates.py` | Rule-based intent and slot extraction, date and time parsing, validation |
 | `tests/test_hybrid_and_render.py` | Rules/LLM routing, LLM failure fallback, grounded rendering |
 | `tests/test_client_and_config.py` | LLM client and settings |
+| `tests/test_backend.py` | Directory, availability, SQLite bookings, validation, retrieval |
+| `tests/test_api.py` | API endpoints, invalid requests, session isolation and reset, phone masking, error handling |
+| `tests/test_eval_dialogue.py` | Scenario file format; every use-case and edge scenario passes offline |
 
 NLU accuracy on the labelled test set, comparing modes (writes `results/*.json` with model IDs and library versions):
 ```bash
 python scripts/eval_nlu.py --modes rules hybrid llm --repeats 3 --show-failures
+```
+
+End-to-end dialogue evaluation through the API: 6 use-case and 8 edge-case conversations, scored
+on task success, action, slot and reply accuracy, turns and p50/p95 latency. Known defects are
+reported separately. Results: [docs/evaluation.md](docs/evaluation.md).
+```bash
+python scripts/eval_dialogue.py --mode rules --repeats 3 --show-failures --markdown docs/evaluation.md
 ```
 
 ## Project layout
@@ -192,13 +217,18 @@ clinic_assistant/
   llm/                 client, prompts, templates, grounding, render
   dialogue/            state, policy, manager, memory, backend interface, backend stub (tests)
   backend/             directory, availability + booking service, SQLite store, validation, retrieval
+  api/                 FastAPI app, request/response models, API settings
+web/                   chat page: index.html, style.css, app.js
 data/
   clinic_directory.json   synthetic doctors, specialties, services, hours, FAQ, seeded busy slots
   nlu_testset.jsonl       50 labelled utterances
+  dialogue_scenarios.jsonl  whole conversations for the dialogue evaluation
 scripts/
   chat.py              full assistant in the terminal
   try_nlu.py           NLU demo
   eval_nlu.py          NLU evaluation
+  serve.py             web UI and API server
+  eval_dialogue.py     end-to-end dialogue evaluation
 tests/                 pytest suite
 docs/                  module guides, interfaces, contributions, screenshots
 ```
@@ -217,6 +247,10 @@ All settings come from `.env` (see `.env.example`):
 | `RULE_CONFIDENCE_THRESHOLD` | Rules answer alone above this confidence | `0.85` |
 | `DIRECTORY_PATH` | Clinic directory file | `data/clinic_directory.json` |
 | `EMERGENCY_NUMBER` | Number given in emergency replies | `112` |
+| `BOOKINGS_DB_PATH` | SQLite file for bookings | `data/bookings.db` |
+
+`scripts/serve.py` flags override the API settings `API_MODE`, `API_TODAY`, `API_DB_PATH`,
+`API_MAX_MESSAGE_CHARS` and `API_ROOT_PATH`.
 
 ## Privacy
 
@@ -231,7 +265,7 @@ All settings come from `.env` (see `.env.example`):
 | **Satwinder Singh** | NLP and LLM integration: rule-based and hybrid NLU, LLM client, grounded reply generation, NLU evaluation | [Contributions](docs/contributions.md#satwinder-singh-nlp-and-llm-integration) · [Module guide](docs/satwinder_module_guide.md) |
 | **Sumanth T P** | Dialogue management: state and memory, slot filling, corrections and rescheduling, cancelling, availability handling, patient details, chat CLI | [Contributions](docs/contributions.md#sumanth-t-p-dialogue-management) · [Module guide](docs/sumanth_module_guide.md) |
 | **Ravi Kumar** | Backend: clinic data, availability, SQLite bookings, input validation, retrieval | [Contributions](docs/contributions.md#ravi-kumar-backend) · [Module guide](docs/ravi_module_guide.md) |
-| Member 4 | UI, API integration and evaluation | In progress |
+| **Vivek Agarwal** | API, web UI and end-to-end evaluation | [Contributions](docs/contributions.md#vivek-agarwal-api-web-ui-and-evaluation) · [Module guide](docs/vivek_module_guide.md) |
 
 Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 
@@ -241,7 +275,8 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 - Only bookings made in the current conversation can be cancelled; there is no lookup by phone number yet.
 - Vague answers like "the later one" need the LLM; in rules-only mode the assistant asks the user to rephrase.
 - Only Indian mobile numbers are accepted, and patient names are not checked against any record.
-- No web UI yet; the assistant runs in the terminal.
+- The web UI has no login; the server listens on `127.0.0.1` only unless `--host` says otherwise.
+- A patient surname that matches a doctor's surname ("Rahul Verma") switches the doctor while alternatives are offered (scenario K3, open).
 
 ## Documentation
 
@@ -251,6 +286,8 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 | [docs/satwinder_module_guide.md](docs/satwinder_module_guide.md) | NLU and LLM integration, file by file |
 | [docs/sumanth_module_guide.md](docs/sumanth_module_guide.md) | Dialogue management, file by file |
 | [docs/ravi_module_guide.md](docs/ravi_module_guide.md) | Backend: directory, availability, SQLite bookings, validation, retrieval, file by file |
+| [docs/vivek_module_guide.md](docs/vivek_module_guide.md) | API, web UI and evaluation, file by file |
+| [docs/evaluation.md](docs/evaluation.md) | End-to-end dialogue evaluation results |
 | [docs/contributions.md](docs/contributions.md) | Who built what, with commits |
 | [docs/merge_notes_vivek_task.md](docs/merge_notes_vivek_task.md) | What failed when the API branch was merged, and what was fixed |
 | [docs/screenshots/](docs/screenshots/) | Prayogshala runs |
