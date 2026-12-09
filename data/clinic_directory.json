@@ -1,5 +1,5 @@
 {
-  "_note": "STUB owned by Member 3. Member 1 only needs doctors/specialties/services to build the entity gazetteer. Replace/extend freely but keep these keys.",
+  "_note": "Owned by Member 3. Synthetic data only. The NLU builds its entity list from doctors/specialties/services: keep those keys. seed_busy = recurring taken slots for demos; faq feeds retrieval.",
   "clinic": {
     "name": "CityCare Clinic",
     "hours": {
@@ -26,13 +26,31 @@
     {"id": "d3", "name": "Dr. Sana Iqbal", "specialty": "Pediatrics", "days": ["monday", "tuesday", "thursday"]},
     {"id": "d4", "name": "Dr. John Dsouza", "specialty": "General Medicine", "days": ["monday", "tuesday", "wednesday", "thursday", "friday"]},
     {"id": "d5", "name": "Dr. Priya Nair", "specialty": "Orthopedics", "days": ["wednesday", "friday", "saturday"]},
-    {"id": "d6", "name": "Dr. Arjun Kapoor", "specialty": "ENT", "days": ["tuesday", "thursday"]}
+    {"id": "d6", "name": "Dr. Arjun Kapoor", "specialty": "ENT", "days": ["tuesday", "thursday"]},
+    {"id": "d7", "name": "Dr. Meera Krishnan", "specialty": "Dermatology", "days": ["monday", "wednesday", "friday"]},
+    {"id": "d8", "name": "Dr. Rohan Verma", "specialty": "General Medicine", "days": ["wednesday", "friday", "saturday"]},
+    {"id": "d9", "name": "Dr. Kavita Shah", "specialty": "Pediatrics", "days": ["wednesday", "friday", "saturday"]}
   ],
   "services": [
     {"name": "General Consultation", "synonyms": ["consultation", "checkup", "check-up", "check up"]},
     {"name": "ECG", "synonyms": ["ecg", "ekg", "electrocardiogram"]},
     {"name": "Vaccination", "synonyms": ["vaccine", "vaccination", "immunization", "immunisation", "shot"]},
     {"name": "X-Ray", "synonyms": ["x-ray", "xray", "x ray"]},
-    {"name": "Blood Test", "synonyms": ["blood test", "blood work", "lab test"]}
+    {"name": "Blood Test", "synonyms": ["blood test", "blood work", "lab test"]},
+    {"name": "Ultrasound", "synonyms": ["ultrasound", "sonography"]},
+    {"name": "Physiotherapy", "synonyms": ["physiotherapy", "physio"]}
+  ],
+  "seed_busy": [
+    {"doctor": "Dr. Anita Rao", "weekday": "friday", "time": "10:00"},
+    {"doctor": "Dr. Anita Rao", "weekday": "friday", "time": "10:30"},
+    {"doctor": "Dr. John Dsouza", "weekday": "tuesday", "time": "11:00"}
+  ],
+  "faq": [
+    {"q": "Where is the clinic located?", "a": "CityCare Clinic is at 12 Park Street, Sector 5 (synthetic address)."},
+    {"q": "Is parking available?", "a": "Free parking is available in the basement for patients."},
+    {"q": "Which payment methods do you accept?", "a": "We accept cash, cards and UPI."},
+    {"q": "Do I need to fast before a blood test?", "a": "Our lab staff will tell you when booking; some blood tests need 8-12 hours of fasting."},
+    {"q": "How do I cancel or reschedule an appointment?", "a": "Tell the assistant your booking reference (for example CC-1001) and say cancel or reschedule."},
+    {"q": "How early should I arrive?", "a": "Please arrive 10 minutes before your appointment time."}
   ]
 }
