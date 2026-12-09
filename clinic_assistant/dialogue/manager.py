@@ -65,8 +65,9 @@ class DialogueManager:
             from clinic_assistant.llm.render import Responder
             responder = Responder(self.settings)
         if backend is None:
-            from clinic_assistant.dialogue.backend_stub import DirectoryBackend
-            backend = DirectoryBackend(self.settings.directory_path)
+            from clinic_assistant.backend import ClinicDB
+            backend = ClinicDB(self.settings.directory_path, self.settings.bookings_db_path,
+                               today=today)
         self.nlu = nlu
         self.responder = responder
         self.backend = backend

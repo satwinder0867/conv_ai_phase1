@@ -85,6 +85,7 @@ class Settings:
     max_retries: int = 2
     rule_confidence_threshold: float = 0.85
     directory_path: Path = PROJECT_ROOT / "data" / "clinic_directory.json"
+    bookings_db_path: Path = PROJECT_ROOT / "data" / "bookings.db"
     emergency_number: str = "112"
 
     @property
@@ -104,6 +105,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     directory = Path(e.get("DIRECTORY_PATH", "data/clinic_directory.json"))
     if not directory.is_absolute():
         directory = PROJECT_ROOT / directory
+    bookings_db = Path(e.get("BOOKINGS_DB_PATH", "data/bookings.db"))
+    if not bookings_db.is_absolute():
+        bookings_db = PROJECT_ROOT / bookings_db
 
     # Key lookup: generic LLM_API_KEY wins, else the provider's usual variable.
     api_key = e.get("LLM_API_KEY") or e.get(p["key_env"]) or None
@@ -120,5 +124,6 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         max_retries=int(e.get("LLM_MAX_RETRIES", "2")),
         rule_confidence_threshold=float(e.get("RULE_CONFIDENCE_THRESHOLD", "0.85")),
         directory_path=directory,
+        bookings_db_path=bookings_db,
         emergency_number=e.get("EMERGENCY_NUMBER", "112"),
     )
