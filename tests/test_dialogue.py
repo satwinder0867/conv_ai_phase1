@@ -154,6 +154,13 @@ def test_negative_past_date_is_rejected_and_not_stored(dm):
     assert r.pending_action == "awaiting_slot:date"
 
 
+@pytest.mark.parametrize("text", ["book Dr Rao yesterday", "book Dr Rao last friday at 10am"])
+def test_negative_relative_past_date_is_rejected(dm, text):
+    r = dm.handle(text)
+    assert r.action == Action.INVALID_INPUT and r.facts["problem"] == "date_in_past"
+    assert r.slots["date"] is None and r.slots["doctor"] == "Dr. Anita Rao"
+
+
 def test_negative_unknown_doctor_keeps_other_details(dm):
     r1, r2 = run(dm, "book with Dr. Rau tomorrow at 10am", "Dr. Mehta then")
     assert r1.action == Action.INVALID_INPUT and r1.facts["problem"] == "unknown_doctor"
@@ -294,6 +301,21 @@ def test_patient_details_asked_after_slot_is_free(new_dm):
     assert r4.action == Action.BOOKING_CONFIRMED and r4.facts["patient_name"] == "Priya Sharma"
     booking = new_dm.get_state("s1").bookings[0]
     assert booking.phone == "9876543210"
+
+
+def test_full_name_during_alternatives_is_the_patient_not_a_doctor(new_dm):
+    r1, r2, r3 = run(new_dm, "book Dr Rao on Friday at 10am", "Priya Sharma", "the second one")
+    assert r1.action == Action.OFFER_ALTERNATIVES
+    assert r2.action == Action.OFFER_ALTERNATIVES and r2.slots["doctor"] == "Dr. Anita Rao"
+    assert r2.slots["patient_name"] == "Priya Sharma"
+    assert any(n.startswith("ignored_doctor:") for n in r2.notes)
+    assert r3.slots["doctor"] == "Dr. Anita Rao" and r3.facts["missing"] == ["phone"]
+
+
+def test_first_name_alone_still_picks_the_doctor(new_dm):
+    r1, r2 = run(new_dm, "book for anita", "book with priya on friday at 11am", sid="p2")
+    assert r1.slots["doctor"] == "Dr. Anita Rao"
+    assert r2.slots["doctor"] == "Dr. Priya Nair"
 
 
 def test_unavailable_slot_is_reported_before_asking_personal_details(new_dm):

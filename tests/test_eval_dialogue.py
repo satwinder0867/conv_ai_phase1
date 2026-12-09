@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ def test_scenario_file_is_well_formed():
                          ids=lambda s: s["id"])
 def test_use_case_and_edge_scenarios_pass_offline(scenario):
     api = ApiSettings(mode="rules", today=ev.TODAY)
-    run = ev.run_scenario(scenario, api, load_settings({"LLM_ENABLED": "false"}), run=1)
+    run = ev.run_scenario(scenario, api, replace(load_settings({"LLM_ENABLED": "false"}), bookings_db_path=Path(":memory:")), run=1)
     problems = [(t["turn"], t["problems"]) for t in run["turns"] if t["problems"]]
     assert run["success"], problems
 
