@@ -276,7 +276,7 @@ Commit-by-commit details are in [docs/contributions.md](docs/contributions.md).
 - Vague answers like "the later one" need the LLM; in rules-only mode the assistant asks the user to rephrase.
 - Only Indian mobile numbers are accepted, and patient names are not checked against any record.
 - The web UI has no login; the server listens on `127.0.0.1` only unless `--host` says otherwise.
-- A patient surname that matches a doctor's surname ("Rahul Verma") switches the doctor while alternatives are offered (scenario K3, open).
+- LLM-only mode (`--mode llm`) takes seconds per turn and depends on the provider's free-tier quota; hybrid is the recommended mode. In both, slots the LLM returns are kept only when the user's message supports them.
 
 ## Documentation
 

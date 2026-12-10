@@ -6,7 +6,7 @@ to the GitHub repository; the module guides explain each file in detail.
 | Member | Module | Code | Guide | Tests |
 |---|---|---|---|---|
 | Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 test files |
-| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 66 tests |
+| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 71 tests |
 | Ravi Kumar | Backend | `clinic_assistant/backend/`, `data/clinic_directory.json` | [ravi_module_guide.md](ravi_module_guide.md) | `tests/test_backend.py`, 23 tests |
 | Vivek Agarwal | API, web UI, evaluation | `clinic_assistant/api/`, `web/`, `scripts/serve.py`, `scripts/eval_dialogue.py`, `data/dialogue_scenarios.jsonl` | [vivek_module_guide.md](vivek_module_guide.md) | `tests/test_api.py`, `tests/test_eval_dialogue.py`, 45 tests |
 
@@ -49,7 +49,8 @@ Remembers the conversation, decides the next step, and drives the booking to com
 - **Input guardrails:** past dates, unknown doctors and invalid values are rejected without losing the rest of the message.
 - **Availability handling:** checks the doctor's working day as soon as the date is known, offers up to three alternatives when a slot is taken, lets the user pick one ("the second one"), and re-checks if the slot is taken at the moment of booking.
 - **Natural time answers:** "morning 10" becomes 10:00 AM; "afternoon" lists the free afternoon slots.
-- **Fixes from the end-to-end evaluation:** "yesterday" and "last Friday" are now rejected as past dates, and a patient name like "Priya Sharma" typed while alternatives are offered no longer switches the doctor to Dr. Priya Nair. Both are now edge-case scenarios E7 and E8.
+- **Fixes from the end-to-end evaluation:** "yesterday" and "last Friday" are now rejected as past dates, and a patient name like "Priya Sharma" typed while alternatives are offered no longer switches the doctor to Dr. Priya Nair. Both are now edge-case scenarios E7 and E8. The surname clash K3 ("Rahul Verma" against Dr. Rohan Verma) is fixed too and is now E9.
+- **LLM-mode fixes:** slots the LLM returns are kept only when the message supports them (no invented doctor, service, date or time), a specialty placed in the doctor field is moved, an LLM rewording must ask for the detail the template asks for, an ordinal picks an alternative whatever the intent label, times like "2.30pm" are read, and a booking right after a one-doctor directory answer uses that doctor.
 - **Cancelling:** "cancel my appointment" reads the booking back and cancels only after a yes; with several bookings it asks which, and a reference, date or doctor narrows the choice. "Never mind" or "stop" during a booking abandons it, and abandoning a reschedule keeps the original booking.
 - **Patient details:** asks for the patient's name and a 10-digit mobile number only after the slot is confirmed free, validates both, keeps them for later bookings, and masks the number (`******3210`) everywhere it is shown.
 - **Safety and robustness:** an emergency ends any booking in progress; a crash in any stage still returns a polite reply without corrupting the saved state.
@@ -119,7 +120,7 @@ Puts the assistant behind an HTTP API, gives it a browser front end, and measure
 - **Web UI** (`web/`): chat page with quick-start buttons for each use case, a pipeline trace panel (intent, confidence, action, phase, slots, notes, per-stage latency), memory view, transcript download with phone numbers masked, and a new-conversation button.
 - **Serve script** (`scripts/serve.py`): mode, fixed date, session and bookings database, host, port and proxy prefix flags.
 - **Evaluation** (`scripts/eval_dialogue.py`, `data/dialogue_scenarios.jsonl`): 6 use-case and 8 edge-case conversations, plus known defects tracked separately; task success, action, slot and reply accuracy, turns and p50/p95 latency; environment record in every result. Results in [evaluation.md](evaluation.md).
-- **Defects found and reported:** past dates via "yesterday" and a patient name changing the doctor (now fixed by Sumanth, E7 and E8), and the surname clash K3 (open).
+- **Defects found and reported:** past dates via "yesterday" and a patient name changing the doctor (now fixed by Sumanth, E7 and E8), and the surname clash K3 (also fixed, now E9).
 - **Tests:** `tests/test_api.py` (28) and `tests/test_eval_dialogue.py` (17).
 
 **Commits**

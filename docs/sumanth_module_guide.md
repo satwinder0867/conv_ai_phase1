@@ -103,7 +103,8 @@ patient's name or phone is missing, ask for it (`ASK_MISSING_SLOT` with `patient
 | Rule | Detail |
 |---|---|
 | Name | Prefixes like "my name is", "I am", "this is" are stripped; 2–50 letters, spaces, `.`, `'` or `-`; title-cased. Rejected: digits, "Dr …", words like "book" or "tomorrow" → `INVALID_INPUT` `invalid_name`. |
-| Name or doctor? | During a booking, a bare full name whose surname is not the matched doctor's ("Priya Sharma", not Dr. Priya Nair) is taken as the patient's name and the doctor is kept (`_stray_doctor`, note `ignored_doctor:…`). A first name alone ("book for anita") or a full doctor name still selects the doctor. |
+| Name or doctor? | During a booking, a bare full name that is not made only of the matched doctor's names ("Priya Sharma", not Dr. Priya Nair; "Rahul Verma", not Dr. Rohan Verma) is taken as the patient's name and the doctor is kept (`_stray_doctor`, note `ignored_doctor:…`). A first name alone ("book for anita") or a full doctor name ("Rohan Verma") still selects the doctor. |
+| After a directory answer | When the last reply named exactly one doctor ("which doctors are there for cardiology"), a booking that follows without a doctor ("book on Wednesday at 3pm") uses that doctor (`_from_directory_answer`). |
 | Phone | Indian mobile: 10 digits starting 6–9; `+91`, a leading `0`, spaces and dashes are accepted. Anything else → `INVALID_INPUT` `invalid_phone`, and the question is asked again. |
 | Both at once | "Priya Sharma, 9876543210" fills both. |
 | Corrections | "actually my number is 91234 56789" at the read-back → `CORRECTION_APPLIED` with the masked new number. |
@@ -161,7 +162,7 @@ isolated, which means multiple users are supported.
 within opening hours, each doctor's working days, demo busy slots (`SEED_BUSY`: Dr. Rao on
 Fridays at 10:00 and 10:30), and in-memory bookings `CC-1001…` with their patient details.
 
-## 6. Tests: `tests/test_dialogue.py` (66 tests)
+## 6. Tests: `tests/test_dialogue.py` (71 tests)
 Most tests start as a returning patient (a synthetic name and phone are on file), so they reach
 the read-back directly; the patient-detail tests start with no details.
 * Five use cases: directory question, opening hours, multi-turn slot filling into a booking, correction before confirmation, unavailable slot → alternatives → pick → book.
