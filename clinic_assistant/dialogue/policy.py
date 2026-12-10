@@ -111,8 +111,9 @@ def _name(text: str) -> Optional[str]:
 
 
 def _stray_doctor(parse: ParseResult, text: str) -> bool:
-    """True when the only thing the NLU found is a doctor matched by first name inside what
-    is really a person's full name: 'Priya Sharma' is not Dr. Priya Nair."""
+    """True when the only thing the NLU found is a doctor matched by part of what is really
+    a person's full name: 'Priya Sharma' is not Dr. Priya Nair, 'Rahul Verma' is not
+    Dr. Rohan Verma. A name made only of the doctor's own names still picks the doctor."""
     s = parse.slots
     if not s.doctor or s.specialty or s.service or s.date or s.time:
         return False
@@ -123,7 +124,7 @@ def _stray_doctor(parse: ParseResult, text: str) -> bool:
         return False
     words = set(name.lower().split())
     parts = re.sub(r"^dr\.?\s+", "", s.doctor, flags=re.I).lower().split()
-    return parts[-1] not in words
+    return not words <= set(parts)
 
 
 def _mins(hhmm: str) -> int:

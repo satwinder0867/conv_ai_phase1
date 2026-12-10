@@ -323,6 +323,17 @@ def test_first_name_alone_still_picks_the_doctor(new_dm):
     assert r2.slots["doctor"] == "Dr. Priya Nair"
 
 
+def test_patient_surname_shared_with_a_doctor_keeps_the_doctor(new_dm):
+    r1, r2 = run(new_dm, "book Dr Rao on Friday at 10am", "Rahul Verma")
+    assert r2.action == Action.OFFER_ALTERNATIVES and r2.slots["doctor"] == "Dr. Anita Rao"
+    assert r2.slots["patient_name"] == "Rahul Verma"
+
+
+def test_doctor_full_name_still_changes_the_doctor(new_dm):
+    *_, r = run(new_dm, "book Dr Rao on Friday at 10am", "Rohan Verma")
+    assert r.slots["doctor"] == "Dr. Rohan Verma"
+
+
 def test_unavailable_slot_is_reported_before_asking_personal_details(new_dm):
     r = new_dm.handle("book Dr Rao on Friday at 10am", session_id="s1")
     assert r.action == Action.OFFER_ALTERNATIVES
