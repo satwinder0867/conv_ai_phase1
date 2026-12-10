@@ -48,7 +48,8 @@ class Responder:
         except LLMError as e:
             return done(fallback_text, warnings=[f"llm_failed:{type(e).__name__}"])
 
-        violations = grounding.find_violations(text, req.facts)
+        violations = grounding.find_violations(text, req.facts) + \
+            grounding.question_violations(text, req.action.value, req.facts)
         if violations:
             return done(fallback_text, grounded=False, warnings=violations)
         return done(text, used_llm=True)

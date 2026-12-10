@@ -160,3 +160,14 @@ def test_confident_booking_is_not_sent_back_for_clarification():
     r = NLUEngine(SETTINGS, client=FakeClient(tool_result=answer), mode="llm").parse(
         "Book Dr. Rao sometime next week", CTX)
     assert not r.needs_clarification
+
+
+@pytest.mark.parametrize("reply,ok", [
+    ("Thanks! May I have the patient's full name?", True),
+    ("Thanks! Could you share your phone number?", False),
+])
+def test_reworded_question_must_ask_for_the_first_missing_detail(reply, ok):
+    req = RenderRequest(action=Action.ASK_MISSING_SLOT,
+                        facts={"missing": ["patient_name", "phone"], "have": {}})
+    out = Responder(SETTINGS, client=FakeClient(text_result=reply)).render(req)
+    assert out.used_llm is ok

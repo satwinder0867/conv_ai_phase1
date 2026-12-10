@@ -32,6 +32,15 @@ _ADVICE_RE = re.compile(
 
 MAX_REPLY_CHARS = 600
 
+# How a reply refers to each detail it may ask for.
+_ASKS_FOR = {
+    "patient_name": re.compile(r"\bname\b", re.IGNORECASE),
+    "phone": re.compile(r"\b(phone|mobile|contact|number)\b", re.IGNORECASE),
+    "date": re.compile(r"\b(date|day|when)\b", re.IGNORECASE),
+    "time": re.compile(r"\b(time|when)\b", re.IGNORECASE),
+    "doctor": re.compile(r"\b(doctor|specialt\w*|specialist)\b", re.IGNORECASE),
+}
+
 
 def _scalars(v: Any):
     if isinstance(v, dict):
@@ -111,3 +120,22 @@ def find_violations(reply: str, facts: dict) -> list[str]:
         if ref not in allowed["refs"]:
             problems.append(f"ungrounded_reference:{ref}")
     return list(dict.fromkeys(problems))
+
+
+def question_violations(reply: str, action: str, facts: dict) -> list[str]:
+    """For a request for missing details, the reply must ask for the first missing item
+    and not for a patient detail that comes later: asking for the phone number while the
+    name is still needed leaves the user answering the wrong question."""
+    if action != "ask_missing_slot":
+        return []
+    missing = facts.get("missing") or []
+    if not missing:
+        return []
+    first = missing[0]
+    problems = []
+    if first in _ASKS_FOR and not _ASKS_FOR[first].search(reply):
+        problems.append(f"question_not_asked:{first}")
+    for later in missing[1:]:
+        if later in ("patient_name", "phone") and _ASKS_FOR[later].search(reply):
+            problems.append(f"asked_out_of_order:{later}")
+    return problems
