@@ -22,7 +22,7 @@ def test_vague_utterance_goes_to_llm_and_merges():
     fake = FakeClient(tool_result=llm_answer(date="2026-12-14"))
     r = NLUEngine(SETTINGS, client=fake).parse("Book Dr. Rao sometime next week", CTX)
     assert len(fake.tool_calls) == 1
-    assert r.slots.date == "2026-12-14"
+    assert r.slots.date is None                   # "next week" names no day: not invented
     assert r.slots.doctor == "Dr. Anita Rao"      # filled from rules (LLM said null)
     assert r.source == "hybrid"
 
@@ -134,7 +134,7 @@ def test_llm_values_the_message_does_not_state_are_dropped():
 
 def test_llm_values_with_a_cue_in_the_message_are_kept():
     fake = FakeClient(tool_result=llm_answer(date="2026-12-14"))
-    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse("Book Dr. Rao sometime next week", CTX)
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse("Book Dr. Rao on the 14th", CTX)
     assert r.slots.date == "2026-12-14" and r.slots.doctor == "Dr. Anita Rao"
 
 
@@ -171,3 +171,24 @@ def test_reworded_question_must_ask_for_the_first_missing_detail(reply, ok):
                         facts={"missing": ["patient_name", "phone"], "have": {}})
     out = Responder(SETTINGS, client=FakeClient(text_result=reply)).render(req)
     assert out.used_llm is ok
+
+
+@pytest.mark.parametrize("text,intent,slots,kept", [
+    ("Hello there", "greeting", {"specialty": "Cardiology"}, {}),
+    ("Tell me a joke", "out_of_scope", {"specialty": "General Medicine"}, {}),
+    ("Change the time to 3pm", "modify_booking",
+     {"specialty": "General Medicine", "date": "2026-12-07", "time": "15:00"}, {"time": "15:00"}),
+    ("Book with Dr. Nair on 2026-12-01", "book_appointment",
+     {"doctor": "Dr. Priya Nair", "date": "2026-12-01", "time": "10:00"},
+     {"doctor": "Dr. Priya Nair", "date": "2026-12-01"}),
+    ("Friday at 4pm", "book_appointment", {"date": "2026-12-11", "time": "16:00", "weekday": "friday"},
+     {"date": "2026-12-11", "time": "16:00"}),
+    ("What time do you close on Saturday?", "ask_hours", {"date": "2026-12-12", "weekday": "saturday"},
+     {"weekday": "saturday"}),
+    ("Book Dr. Smith tomorrow", "book_appointment", {"specialty": "General Medicine", "date": "2026-12-08"},
+     {"date": "2026-12-08"}),
+])
+def test_llm_noise_slots_are_dropped(text, intent, slots, kept):
+    fake = FakeClient(tool_result=llm_answer(intent=intent, **slots))
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse(text, CTX)
+    assert r.slots.filled() == kept

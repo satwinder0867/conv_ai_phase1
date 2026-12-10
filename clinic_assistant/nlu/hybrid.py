@@ -34,18 +34,30 @@ from clinic_assistant.schemas import ConversationContext, Intent, ParseResult, S
 
 
 # Cues that a message states a date or time; without one, an LLM date/time is a guess.
+_TIME_EXPR = re.compile(
+    r"\b\d{1,2}\s*(am|pm)\b|\b\d{1,2}[:.]\d{2}\b(\s*(am|pm))?|\bat\s+\d{1,2}\b", re.IGNORECASE)
+_TIME_CUE = re.compile(
+    _TIME_EXPR.pattern + r"|\b(noon|midday|midnight|o'?clock|half past|quarter)\b", re.IGNORECASE)
+_WEEKDAY_WORD = re.compile(r"\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?s?\b", re.IGNORECASE)
 _DATE_CUE = re.compile(
     r"\d|\b(today|tomorrow|tmrw|tmw|tonight|yesterday|next|this|coming|week|weekend|month|"
-    r"day after|day before|same day)\b|"
-    r"\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?s?\b|"
-    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b(?=\s*\d)|\d", re.IGNORECASE)
+    r"day after|day before|same day)\b|" + _WEEKDAY_WORD.pattern + "|"
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b(?=\s*\d)", re.IGNORECASE)
+# A date cue that names no particular day: the LLM's exact date would be a guess.
+_VAGUE_DATE = re.compile(r"\b(sometime|some time|next week|this week|weekend|next month|soon|later)\b",
+                         re.IGNORECASE)
+_EXACT_DAY = re.compile(r"\d|\b(today|tomorrow|tmrw|tmw|tonight|yesterday|day after|day before|same day)\b|"
+                        + _WEEKDAY_WORD.pattern, re.IGNORECASE)
 _LONG_NUMBER = re.compile(r"\+?\d[\d ]{6,}\d")
-_TIME_CUE = re.compile(r"\d|\b(noon|midday|midnight|o'?clock|half past|quarter)\b", re.IGNORECASE)
 _FILLER = set("""a an the i me my we our you to for with on at in of and or please can could would
 will like want need get book booking schedule appointment appointments make it is be some time
 slot visit see consult doctor dr hi hello ok okay yes no just also any available availability
-name first second third last one that other
+name first second third last one that other change move switch update actually instead rather
+reschedule date day there here go ahead sure thanks thank
 """.split())
+# Intents that carry no booking details: any slot the LLM attaches to them is noise.
+_SLOTLESS = {Intent.GREETING, Intent.CONFIRM, Intent.DENY, Intent.OUT_OF_SCOPE,
+             Intent.EMERGENCY, Intent.UNKNOWN}
 _CLARIFY_OVERRIDE = 0.7
 
 
@@ -168,20 +180,30 @@ class NLUEngine:
             canon = self.gaz.canonical_doctor(s.doctor)
             if canon and self.gaz.find_doctor(text).canonical != canon:
                 drop("doctor")
-        if s.weekday:
-            wd = s.weekday.strip().lower().rstrip("s")
-            if wd not in WEEKDAYS or wd[:3] not in text:
-                drop("weekday")
-        if not refers and not _DATE_CUE.search(text):
+        if llm.intent in _SLOTLESS and not refers:
+            for field in Slots.model_fields:
+                drop(field)
+        dated = _TIME_EXPR.sub(" ", text)    # "3pm" is a time, not a date
+        if not refers and (not _DATE_CUE.search(dated)
+                           or _VAGUE_DATE.search(text) and not _EXACT_DAY.search(dated)):
             drop("date")
         if not refers and not _TIME_CUE.search(text):
             drop("time")
+        if s.weekday:
+            # The weekday slot is for hours questions ("on Saturdays"); elsewhere it duplicates the date.
+            wd = s.weekday.strip().lower().rstrip("s")
+            if wd in WEEKDAYS and _WEEKDAY_WORD.search(text) and llm.intent == Intent.ASK_HOURS \
+                    and not r.date:
+                drop("date")
+            else:
+                drop("weekday")
         if not refers:
             drop("service")
         if s.specialty and not r.specialty:
             doctor = r.doctor or s.doctor
             canon_doc = self.gaz.canonical_doctor(doctor) if doctor else None
-            if canon_doc or not refers and not _content_words(text):
+            named_unknown = any(w.startswith("unknown_doctor") for w in rules.warnings)
+            if canon_doc or named_unknown or not refers and not _content_words(text):
                 drop("specialty")       # the doctor decides it, or nothing in the text names it
         if dropped:
             llm.warnings.append(f"ungrounded_llm_slots:{','.join(dropped)}")
