@@ -18,7 +18,8 @@ from clinic_assistant.nlu.preprocess import Preprocessed
 from clinic_assistant.schemas import ConversationContext, Intent, ParseResult, Slots
 
 _NLU_TOOL = prompts.build_nlu_tool()
-_NULL_WORDS = {"", "null", "none", "n/a", "na", "unknown", "not specified", "unspecified"}
+_NULL_WORDS = {"", "null", "none", "n/a", "na", "unknown", "not specified", "unspecified",
+               "no_value", "no value", "not mentioned", "not provided", "not stated", "nil"}
 
 
 def _null_if_blank(value):

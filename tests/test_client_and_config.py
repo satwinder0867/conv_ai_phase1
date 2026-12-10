@@ -152,6 +152,6 @@ def test_blank_string_slots_are_treated_as_null_end_to_end():
                               "date": "2026-12-09", "time": "None", "weekday": ""}}
 
     s = load_settings({"LLM_ENABLED": "false"})
-    r = NLUEngine(s, client=Fake(), mode="llm").parse("hmm maybe a visit sometime", ConversationContext(today="2026-12-07"))
+    r = NLUEngine(s, client=Fake(), mode="llm").parse("hmm maybe a visit sometime this wednesday", ConversationContext(today="2026-12-07"))
     assert r.intent.value == "book_appointment" and r.slots.filled() == {"date": "2026-12-09"}
     assert r.warnings == []

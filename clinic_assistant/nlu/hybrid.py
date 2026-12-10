@@ -17,6 +17,7 @@ Routing logic (this is the hybrid design):
 """
 from __future__ import annotations
 
+import re
 import time
 from datetime import date
 from typing import Optional
@@ -24,11 +25,34 @@ from typing import Optional
 from clinic_assistant.config import Settings, load_settings
 from clinic_assistant.llm.client import LLMError, make_client
 from clinic_assistant.nlu import llm_parser
+from clinic_assistant.nlu.dates import WEEKDAYS
 from clinic_assistant.nlu.entities import Gazetteer
 from clinic_assistant.nlu.preprocess import preprocess
-from clinic_assistant.nlu.rules import parse_with_rules
+from clinic_assistant.nlu.rules import REFERENCE, parse_with_rules
 from clinic_assistant.nlu.validate import validate
 from clinic_assistant.schemas import ConversationContext, Intent, ParseResult, Slots
+
+
+# Cues that a message states a date or time; without one, an LLM date/time is a guess.
+_DATE_CUE = re.compile(
+    r"\d|\b(today|tomorrow|tmrw|tmw|tonight|yesterday|next|this|coming|week|weekend|month|"
+    r"day after|day before|same day)\b|"
+    r"\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?s?\b|"
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b(?=\s*\d)|\d", re.IGNORECASE)
+_LONG_NUMBER = re.compile(r"\+?\d[\d ]{6,}\d")
+_TIME_CUE = re.compile(r"\d|\b(noon|midday|midnight|o'?clock|half past|quarter)\b", re.IGNORECASE)
+_FILLER = set("""a an the i me my we our you to for with on at in of and or please can could would
+will like want need get book booking schedule appointment appointments make it is be some time
+slot visit see consult doctor dr hi hello ok okay yes no just also any available availability
+name first second third last one that other
+""".split())
+_CLARIFY_OVERRIDE = 0.7
+
+
+def _content_words(text: str) -> bool:
+    """True when the message has words beyond booking filler and dates/times, e.g. a symptom."""
+    words = re.findall(r"[a-z]{3,}", text.lower())
+    return any(w not in _FILLER and not _DATE_CUE.fullmatch(w) for w in words)
 
 
 class NLUEngine:
@@ -100,6 +124,7 @@ class NLUEngine:
         except LLMError as e:
             return self._fallback(rules, f"llm_failed:{type(e).__name__}")
 
+        llm = self._ground(llm, rules, pre.lower)
         return self._merge(rules, llm, pre.suspicious)
 
     # ------------------------------------------------------------------
@@ -113,21 +138,79 @@ class NLUEngine:
             rules.clarification_reason = rules.clarification_reason or "low_confidence_no_llm"
         return rules
 
+    def _ground(self, llm: ParseResult, rules: ParseResult, text: str) -> ParseResult:
+        """Drop LLM slots the user's message does not support.
+
+        Models tend to copy values from the conversation state or fill gaps with
+        plausible defaults (today, 10:00, a general consultation). A slot is kept
+        only when the rules found it too, the message refers back to the
+        conversation ("same time", "her"), or the message carries a cue for it.
+        """
+        s, r = llm.slots, rules.slots
+        refers = REFERENCE.search(text) is not None
+        text = _LONG_NUMBER.sub(" ", text)     # a phone number is not a date or a time
+        dropped: list[str] = []
+
+        def drop(field: str) -> None:
+            if getattr(s, field) is not None and getattr(r, field) is None:
+                setattr(s, field, None)
+                dropped.append(field)
+
+        if s.doctor and not self.gaz.canonical_doctor(s.doctor):
+            # A specialty in the doctor field ("Cardiology") is moved where it belongs.
+            specialty = self.gaz.canonical_specialty(s.doctor)
+            if specialty and not s.specialty:
+                s.specialty = specialty
+            mentioned = s.doctor.lower().split()[-1] in text
+            if specialty or not mentioned:
+                drop("doctor")
+        if s.doctor and not refers:
+            canon = self.gaz.canonical_doctor(s.doctor)
+            if canon and self.gaz.find_doctor(text).canonical != canon:
+                drop("doctor")
+        if s.weekday:
+            wd = s.weekday.strip().lower().rstrip("s")
+            if wd not in WEEKDAYS or wd[:3] not in text:
+                drop("weekday")
+        if not refers and not _DATE_CUE.search(text):
+            drop("date")
+        if not refers and not _TIME_CUE.search(text):
+            drop("time")
+        if not refers:
+            drop("service")
+        if s.specialty and not r.specialty:
+            doctor = r.doctor or s.doctor
+            canon_doc = self.gaz.canonical_doctor(doctor) if doctor else None
+            if canon_doc or not refers and not _content_words(text):
+                drop("specialty")       # the doctor decides it, or nothing in the text names it
+        if dropped:
+            llm.warnings.append(f"ungrounded_llm_slots:{','.join(dropped)}")
+
+        # Missing booking details are the dialogue manager's job to ask for, not a reason
+        # to send a confidently classified message back as "please rephrase".
+        if llm.needs_clarification and llm.intent not in (Intent.UNKNOWN, Intent.OUT_OF_SCOPE) \
+                and llm.confidence >= _CLARIFY_OVERRIDE:
+            llm.needs_clarification = False
+            llm.clarification_reason = None
+        return llm
+
     @staticmethod
     def _merge(rules: ParseResult, llm: ParseResult, suspicious: bool) -> ParseResult:
-        """Trust the LLM for intent; fill slots it left empty from the rules.
+        """Trust the LLM for intent; take every slot the rules found from the rules.
 
-        Rule slots are exact (regex/dictionary), so where the LLM said null but
-        the rules found a value, the rule value wins. Where both have a value
-        and they disagree, the LLM value stays (it saw the conversation context)
-        - validate() will still reject it if it is not a real directory entry.
+        Rule slots are exact matches of what the user typed (regex/dictionary), so
+        they win over the LLM's reading; the LLM fills only what the rules could
+        not resolve, such as "next week" or "same day". validate() still rejects
+        anything that is not a real directory entry.
         """
         merged = llm.slots.model_copy()
         used_rule_slot = False
         for field in Slots.model_fields:
-            if getattr(merged, field) is None and getattr(rules.slots, field) is not None:
-                setattr(merged, field, getattr(rules.slots, field))
-                used_rule_slot = True
+            value = getattr(rules.slots, field)
+            if value is not None:
+                if getattr(merged, field) != value:
+                    used_rule_slot = True
+                setattr(merged, field, value)
         llm.slots = merged
         llm.warnings = list(dict.fromkeys(rules.warnings + llm.warnings))
         llm.source = "hybrid" if used_rule_slot else "llm"

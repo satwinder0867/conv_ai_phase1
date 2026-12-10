@@ -29,7 +29,7 @@ def test_vague_utterance_goes_to_llm_and_merges():
 
 def test_llm_hallucinated_doctor_is_stripped():
     fake = FakeClient(tool_result=llm_answer(doctor="Dr. Phantom"))
-    r = NLUEngine(SETTINGS, client=fake).parse("hmm maybe a visit sometime later", CTX)
+    r = NLUEngine(SETTINGS, client=fake).parse("hmm maybe a visit to dr phantom sometime later", CTX)
     assert r.slots.doctor is None and "unknown_doctor:Dr. Phantom" in r.warnings
 
 
@@ -121,3 +121,42 @@ def test_emergency_is_template_only_even_with_llm():
 def test_every_action_has_a_nonempty_template(action):
     out = Responder(SETTINGS, client=None).render(RenderRequest(action=action, facts={}))
     assert out.text.strip()
+
+
+# ----------------------------- LLM slot grounding -----------------------------
+def test_llm_values_the_message_does_not_state_are_dropped():
+    fake = FakeClient(tool_result=llm_answer(doctor="Dr. Arjun Kapoor", date="2026-12-07",
+                                             time="10:00", service="General Consultation"))
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse("book a cardiologist", CTX)
+    assert r.slots.filled() == {"specialty": "Cardiology"}
+    assert any(w.startswith("ungrounded_llm_slots:") for w in r.warnings)
+
+
+def test_llm_values_with_a_cue_in_the_message_are_kept():
+    fake = FakeClient(tool_result=llm_answer(date="2026-12-14"))
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse("Book Dr. Rao sometime next week", CTX)
+    assert r.slots.date == "2026-12-14" and r.slots.doctor == "Dr. Anita Rao"
+
+
+def test_phone_digits_do_not_ground_a_copied_date_or_time():
+    fake = FakeClient(tool_result=llm_answer(date="2026-12-09", time="15:00"))
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse("Priya Sharma, 9876543210", CTX)
+    assert r.slots.date is None and r.slots.time is None
+
+
+def test_specialty_in_the_doctor_field_is_moved_to_specialty():
+    fake = FakeClient(tool_result=llm_answer(intent="ask_directory", doctor="Cardiology",
+                                             weekday="Cardiology"))
+    r = NLUEngine(SETTINGS, client=fake, mode="llm").parse(
+        "tell me the doctors available for cardiology", CTX)
+    assert r.slots.doctor is None and r.slots.weekday is None
+    assert r.slots.specialty == "Cardiology"
+    assert not any(w.startswith(("unknown_doctor", "invalid_weekday")) for w in r.warnings)
+
+
+def test_confident_booking_is_not_sent_back_for_clarification():
+    answer = llm_answer(confidence=0.9)
+    answer.update(needs_clarification=True, clarification_reason="missing_time")
+    r = NLUEngine(SETTINGS, client=FakeClient(tool_result=answer), mode="llm").parse(
+        "Book Dr. Rao sometime next week", CTX)
+    assert not r.needs_clarification
