@@ -67,12 +67,13 @@ def test_resolve_date_none(text):
 @pytest.mark.parametrize("text,expected", [
     ("at 10am", "10:00"), ("10:30 pm", "22:30"), ("14:00", "14:00"),
     ("12 am", "00:00"), ("12 pm", "12:00"), ("noon", "12:00"), ("9:05", "09:05"),
+    ("make it 2.30pm", "14:30"), ("2.30 pm", "14:30"), ("at 14.15", "14:15"),
 ])
 def test_resolve_time(text, expected):
     assert dates.resolve_time(text) == expected
 
 
-@pytest.mark.parametrize("text", ["at 5", "25:00", "13 pm", "10:75", "hello"])
+@pytest.mark.parametrize("text", ["at 5", "25:00", "13 pm", "10:75", "hello", "9.12", "2.75pm"])
 def test_resolve_time_none(text):
     assert dates.resolve_time(text) is None
 

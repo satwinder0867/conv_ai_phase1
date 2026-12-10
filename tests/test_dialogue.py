@@ -110,6 +110,11 @@ def test_reschedule_after_booking_cancels_old_booking(dm):
     assert [b.status for b in state.bookings] == ["rescheduled", "confirmed"]
 
 
+def test_reschedule_accepts_dotted_time(dm):
+    *_, changed = run(dm, "book Dr Rao on Wednesday at 3pm", "yes", "make it 2.30pm")
+    assert changed.action == Action.CORRECTION_APPLIED and dm.get_state("s1").slots.time == "14:30"
+
+
 def test_new_booking_after_booking_starts_fresh(dm):
     *_, r = run(dm, "book Dr Rao on Wednesday at 3pm", "yes", "I want to book an appointment")
     assert r.action == Action.ASK_MISSING_SLOT

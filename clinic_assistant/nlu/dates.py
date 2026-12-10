@@ -114,20 +114,26 @@ def _with_year(day: int, month: int, year: Optional[str], today: date) -> Option
 
 _TIME_COLON = re.compile(r"\b(\d{1,2}):(\d{2})\s*(am|pm)?\b")
 _TIME_AMPM = re.compile(r"\b(\d{1,2})\s*(am|pm)\b")
+# "2.30pm" / "at 2.30": a dot separator only counts with am/pm or a leading "at",
+# so "9.12" on its own is never read as a time.
+_TIME_DOT = re.compile(r"\b(\d{1,2})\.(\d{2})\s*(am|pm)\b|\bat\s+(\d{1,2})\.(\d{2})\b")
 
 
 def resolve_time(text: str) -> Optional[str]:
     """Return 'HH:MM' (24h) or None.
 
-    Accepts '10:30', '10:30 pm', '2pm', '14:00', 'noon'. A bare '5' is NOT a
+    Accepts '10:30', '10:30 pm', '2.30pm', 'at 2.30', '2pm', '14:00', 'noon'. A bare '5' is NOT a
     time (could be a date or a count) - that ambiguity goes to the LLM.
     """
     t = text.lower()
     if re.search(r"\bnoon\b", t):
         return "12:00"
     m = _TIME_COLON.search(t)
+    d = None if m else _TIME_DOT.search(t)
     if m:
         hour, minute, ampm = int(m[1]), int(m[2]), m[3]
+    elif d:
+        hour, minute, ampm = (int(d[1]), int(d[2]), d[3]) if d[1] else (int(d[4]), int(d[5]), None)
     else:
         m = _TIME_AMPM.search(t)
         if not m:
