@@ -113,6 +113,8 @@ class DialogueState(BaseModel):
     reschedule_of: Optional[str] = None
     cancel_target: Optional[str] = None
     cancel_options: list[str] = Field(default_factory=list)
+    # The one doctor named by the last directory answer, offered to a booking that follows.
+    directory_doctor: Optional[str] = None
     bookings: list[Booking] = Field(default_factory=list)
     history: list[Turn] = Field(default_factory=list)
     last_intent: Optional[Intent] = None

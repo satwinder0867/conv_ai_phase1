@@ -229,12 +229,13 @@ class DialoguePolicy:
         if intent == Intent.ASK_HOURS:
             return self._hours(parse, today)
         if intent == Intent.ASK_DIRECTORY:
-            return self._directory(parse)
+            return self._directory(state, parse)
         if intent == Intent.CONFIRM:
             return self._confirm(state)
         if intent == Intent.DENY:
             return self._deny(state)
         if intent in (Intent.BOOK_APPOINTMENT, Intent.MODIFY_BOOKING):
+            parse = self._from_directory_answer(state, parse)
             if not parse.slots.time and not parse.slots.date and _period(text) \
                     and self._wants_time(state):
                 return self._period_answer(state, _period(text))
@@ -253,13 +254,29 @@ class DialoguePolicy:
         hours = self.backend.hours(wd)
         return Decision(Action.ANSWER_HOURS, {"weekday": wd, "hours": hours, "closed": hours is None})
 
-    def _directory(self, parse: ParseResult) -> Decision:
-        """Answer a directory question, rejecting names the NLU could not resolve."""
+    @staticmethod
+    def _from_directory_answer(state: DialogueState, parse: ParseResult) -> ParseResult:
+        """'Book on Wednesday at 3pm' right after a directory answer that named exactly one
+        doctor means that doctor; the user should not have to repeat the name."""
+        doctor = state.directory_doctor
+        state.directory_doctor = None
+        s = parse.slots
+        if (not doctor or state.last_action != Action.ANSWER_DIRECTORY
+                or state.phase not in (Phase.IDLE, Phase.BOOKED)
+                or s.doctor or s.specialty or s.service):
+            return parse
+        return parse.model_copy(update={"slots": s.model_copy(update={"doctor": doctor})})
+
+    def _directory(self, state: DialogueState, parse: ParseResult) -> Decision:
+        """Answer a directory question, rejecting names the NLU could not resolve. Remembers
+        the doctor when exactly one was named, so a booking that follows can use it."""
         problem = _blocking_problem(parse.warnings)
         if problem and problem[0].startswith("unknown_"):
             return Decision(Action.INVALID_INPUT, {"problem": problem[0], "detail": problem[1]})
         s = parse.slots
         entries = self.backend.directory(doctor=s.doctor, specialty=s.specialty, service=s.service)
+        doctors = [e["name"] for e in entries if "name" in e]
+        state.directory_doctor = doctors[0] if len(doctors) == 1 else None
         return Decision(Action.ANSWER_DIRECTORY, {"entries": entries, "not_found": not entries})
 
     def _task(self, state: DialogueState, parse: ParseResult, correction: bool) -> Decision:

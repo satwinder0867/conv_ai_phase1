@@ -334,6 +334,17 @@ def test_doctor_full_name_still_changes_the_doctor(new_dm):
     assert r.slots["doctor"] == "Dr. Rohan Verma"
 
 
+def test_booking_after_a_single_doctor_answer_uses_that_doctor(dm):
+    r1, r2 = run(dm, "which doctors are there for cardiology", "book on wednesday at 3pm")
+    assert r1.action == Action.ANSWER_DIRECTORY
+    assert r2.slots["doctor"] == "Dr. Anita Rao" and r2.slots["time"] == "15:00"
+
+
+def test_booking_after_a_multi_doctor_answer_still_asks_for_the_doctor(dm):
+    _, r = run(dm, "list all doctors", "book on wednesday at 3pm")
+    assert r.action == Action.ASK_MISSING_SLOT and r.slots["doctor"] is None
+
+
 def test_ordinal_picks_an_alternative_even_when_labelled_a_booking(dm):
     from clinic_assistant.schemas import ParseResult, Slots
     dm.handle("book Dr Rao on Friday at 10am", session_id="s1")
