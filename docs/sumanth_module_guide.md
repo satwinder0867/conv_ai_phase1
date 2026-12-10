@@ -161,7 +161,7 @@ isolated, which means multiple users are supported.
 within opening hours, each doctor's working days, demo busy slots (`SEED_BUSY`: Dr. Rao on
 Fridays at 10:00 and 10:30), and in-memory bookings `CC-1001…` with their patient details.
 
-## 6. Tests: `tests/test_dialogue.py` (65 tests)
+## 6. Tests: `tests/test_dialogue.py` (66 tests)
 Most tests start as a returning patient (a synthetic name and phone are on file), so they reach
 the read-back directly; the patient-detail tests start with no details.
 * Five use cases: directory question, opening hours, multi-turn slot filling into a booking, correction before confirmation, unavailable slot → alternatives → pick → book.

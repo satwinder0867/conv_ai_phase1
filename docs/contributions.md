@@ -6,7 +6,7 @@ to the GitHub repository; the module guides explain each file in detail.
 | Member | Module | Code | Guide | Tests |
 |---|---|---|---|---|
 | Satwinder Singh | NLP and LLM integration | `clinic_assistant/nlu/`, `clinic_assistant/llm/`, `schemas.py`, `config.py` | [satwinder_module_guide.md](satwinder_module_guide.md) | 4 test files |
-| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 65 tests |
+| Sumanth T P | Dialogue management | `clinic_assistant/dialogue/`, `scripts/chat.py` | [sumanth_module_guide.md](sumanth_module_guide.md) | `tests/test_dialogue.py`, 66 tests |
 | Ravi Kumar | Backend | `clinic_assistant/backend/`, `data/clinic_directory.json` | [ravi_module_guide.md](ravi_module_guide.md) | `tests/test_backend.py`, 23 tests |
 | Vivek Agarwal | API, web UI, evaluation | `clinic_assistant/api/`, `web/`, `scripts/serve.py`, `scripts/eval_dialogue.py`, `data/dialogue_scenarios.jsonl` | [vivek_module_guide.md](vivek_module_guide.md) | `tests/test_api.py`, `tests/test_eval_dialogue.py`, 45 tests |
 
