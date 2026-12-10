@@ -17,7 +17,8 @@ Metrics, and why they fit a booking assistant:
                     finds the turn where a conversation goes wrong
   slot accuracy     share of expected slot values that matched; a booking with the wrong
                     date or doctor is worse than no booking
-  reply checks      share of required phrases (doctor, time, reference) present in replies,
+  reply checks      share of required phrases (doctor, time, reference) present in replies
+                    ("a|b" accepts either wording, as the LLM may rephrase),
                     i.e. the user was actually told the outcome
   turns             user turns per scenario; corrections should not add extra turns
   latency           per-stage p50/p95 from the trace, plus client round trip through the API
@@ -88,7 +89,8 @@ def check_turn(expect: dict, res: dict) -> dict:
             out["problems"].append(f"slot {k}={got!r}, expected {v!r}")
     for phrase in expect.get("reply_has") or []:
         out["reply_total"] += 1
-        if phrase.lower() in res["reply"].lower():
+        # "a|b" accepts either wording, since the LLM may rephrase the template.
+        if any(alt.strip().lower() in res["reply"].lower() for alt in phrase.split("|")):
             out["reply_hits"] += 1
         else:
             out["problems"].append(f"reply lacks {phrase!r}")
