@@ -334,6 +334,16 @@ def test_doctor_full_name_still_changes_the_doctor(new_dm):
     assert r.slots["doctor"] == "Dr. Rohan Verma"
 
 
+def test_ordinal_picks_an_alternative_even_when_labelled_a_booking(dm):
+    from clinic_assistant.schemas import ParseResult, Slots
+    dm.handle("book Dr Rao on Friday at 10am", session_id="s1")
+    state = dm.get_state("s1")
+    parse = ParseResult(intent=Intent.BOOK_APPOINTMENT, confidence=0.9, slots=Slots(),
+                        raw_text="the second one")
+    d = dm.policy.decide(state, parse, TODAY, "the second one")
+    assert "chose_alternative:2" in d.notes
+
+
 def test_unavailable_slot_is_reported_before_asking_personal_details(new_dm):
     r = new_dm.handle("book Dr Rao on Friday at 10am", session_id="s1")
     assert r.action == Action.OFFER_ALTERNATIVES

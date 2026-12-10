@@ -189,7 +189,11 @@ class DialoguePolicy:
             state.clarify_streak = 0
             return patient
 
-        if state.phase == Phase.CHOOSING_ALTERNATIVE and intent in (Intent.UNKNOWN, Intent.CONFIRM):
+        # "the second one" picks an offered alternative, however the NLU labelled it.
+        if state.phase == Phase.CHOOSING_ALTERNATIVE and (
+                intent in (Intent.UNKNOWN, Intent.CONFIRM)
+                or intent in (Intent.BOOK_APPOINTMENT, Intent.MODIFY_BOOKING)
+                and not parse.slots.date and not parse.slots.time):
             idx = _ordinal(text, len(state.alternatives))
             if idx is None and intent == Intent.CONFIRM and len(state.alternatives) == 1:
                 idx = 0
