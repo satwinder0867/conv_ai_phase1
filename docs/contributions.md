@@ -104,10 +104,10 @@ Holds the clinic's data, decides whether a slot can be booked, and records booki
 **Commits**
 | Commit | Change |
 |---|---|
-| _to add after pushing_ | Backend package: directory, availability, SQLite store, validation, retrieval |
-| _to add after pushing_ | Extended clinic directory data |
-| _to add after pushing_ | Backend wired as the dialogue manager default, `BOOKINGS_DB_PATH` setting |
-| _to add after pushing_ | Backend tests and module guide |
+| [00034d6](https://github.com/satwinder0867/conv_ai_phase1/commit/00034d6) | Backend package: directory, availability, SQLite store, validation, retrieval |
+| [a922783](https://github.com/satwinder0867/conv_ai_phase1/commit/a922783) | Extended clinic directory data |
+| [95ca024](https://github.com/satwinder0867/conv_ai_phase1/commit/95ca024) | Backend wired as the dialogue manager default, `BOOKINGS_DB_PATH` setting |
+| [72afe15](https://github.com/satwinder0867/conv_ai_phase1/commit/72afe15) | Backend tests and module guide |
 
 ---
 
